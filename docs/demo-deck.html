@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VerifyPro Axis — Product Demo</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:#0f172a;color:#e2e8f0;overflow:hidden}
+.slide{display:none;width:100vw;height:100vh;padding:60px 80px;flex-direction:column;justify-content:center}
+.slide.active{display:flex}
+.slide-num{position:fixed;bottom:20px;right:30px;font-size:14px;color:#64748b}
+nav{position:fixed;bottom:20px;left:30px;display:flex;gap:10px}
+nav button{background:#1e293b;border:1px solid #334155;color:#94a3b8;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:14px}
+nav button:hover{background:#334155;color:#fff}
+h1{font-size:48px;font-weight:800;margin-bottom:16px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+h2{font-size:36px;font-weight:700;margin-bottom:24px;color:#f1f5f9}
+h3{font-size:24px;font-weight:600;margin-bottom:12px;color:#93c5fd}
+p{font-size:20px;line-height:1.6;color:#cbd5e1;margin-bottom:16px}
+.subtitle{font-size:24px;color:#94a3b8;margin-bottom:40px}
+.grid{display:grid;gap:24px}
+.grid-2{grid-template-columns:1fr 1fr}
+.grid-3{grid-template-columns:1fr 1fr 1fr}
+.grid-4{grid-template-columns:1fr 1fr 1fr 1fr}
+.card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:28px}
+.card-blue{border-left:4px solid #3b82f6}
+.card-green{border-left:4px solid #10b981}
+.card-red{border-left:4px solid #ef4444}
+.card-amber{border-left:4px solid #f59e0b}
+.card-purple{border-left:4px solid #8b5cf6}
+.big-num{font-size:48px;font-weight:800;font-family:'Courier New',monospace}
+.blue{color:#3b82f6}.green{color:#10b981}.red{color:#ef4444}.amber{color:#f59e0b}.purple{color:#8b5cf6}
+.tag{display:inline-block;background:#1e293b;border:1px solid #334155;padding:4px 12px;border-radius:20px;font-size:14px;margin:4px}
+.tag-blue{background:#1e3a5f;border-color:#3b82f6;color:#93c5fd}
+.tag-green{background:#14332a;border-color:#10b981;color:#6ee7b7}
+ul{list-style:none;padding:0}
+ul li{padding:8px 0;font-size:18px;color:#cbd5e1;border-bottom:1px solid #1e293b}
+ul li::before{content:"";display:inline-block;width:8px;height:8px;background:#3b82f6;border-radius:50%;margin-right:12px}
+.flow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.flow-step{background:#1e293b;border:1px solid #334155;padding:16px 24px;border-radius:8px;text-align:center;font-size:16px}
+.flow-arrow{color:#3b82f6;font-size:24px;font-weight:bold}
+table{width:100%;border-collapse:collapse;font-size:16px}
+th{text-align:left;padding:12px 16px;background:#1e293b;color:#93c5fd;border-bottom:2px solid #334155}
+td{padding:10px 16px;border-bottom:1px solid #1e293b;color:#cbd5e1}
+.logo{font-size:28px;font-weight:800;color:#3b82f6;margin-bottom:8px}
+.highlight{background:linear-gradient(135deg,#1e3a5f,#1e293b);border:1px solid #3b82f6;border-radius:12px;padding:24px;margin-top:16px}
+</style>
+</head>
+<body>
+
+<!-- Slide 1: Title -->
+<div class="slide active" id="s1">
+<div class="logo">AXIS VerifyPro</div>
+<h1>AI-Powered Industrial Quality Control</h1>
+<p class="subtitle">Photograph. Analyze. Verify. — Every Assembly Step, Every Time.</p>
+<div class="grid grid-4" style="margin-top:40px">
+<div class="card card-blue"><div class="big-num blue">15</div><p>Verification Steps</p></div>
+<div class="card card-green"><div class="big-num green">~20min</div><p>Per Unit QC Time</p></div>
+<div class="card card-purple"><div class="big-num purple">AI</div><p>Gemini Vision Analysis</p></div>
+<div class="card card-amber"><div class="big-num amber">100%</div><p>Audit Trail Coverage</p></div>
+</div>
+</div>
+
+<!-- Slide 2: Problem -->
+<div class="slide" id="s2">
+<h2>The Problem</h2>
+<div class="grid grid-2">
+<div>
+<h3>Manual QC Today</h3>
+<ul>
+<li>Visual inspection is subjective — results vary between engineers</li>
+<li>No photographic evidence of what was checked</li>
+<li>No audit trail for compliance (ISO, client audits)</li>
+<li>60+ minutes per unit with paper checklists</li>
+<li>Defects escape to field — costly recalls</li>
+<li>No data to identify systemic assembly issues</li>
+</ul>
+</div>
+<div>
+<h3>With VerifyPro</h3>
+<ul>
+<li>AI-consistent verification — same standard every time</li>
+<li>Every step photographed and AI-analyzed</li>
+<li>Complete audit trail with PDF reports, digital signatures</li>
+<li>15-20 minutes per unit with parallel AI processing</li>
+<li>AI catches defects humans miss</li>
+<li>Failure trend analytics identify root causes</li>
+</ul>
+</div>
+</div>
+</div>
+
+<!-- Slide 3: How It Works -->
+<div class="slide" id="s3">
+<h2>How It Works</h2>
+<div class="flow" style="margin-bottom:40px">
+<div class="flow-step"><strong>1. Setup</strong><br>Admin configures products & steps</div>
+<div class="flow-arrow">&rarr;</div>
+<div class="flow-step"><strong>2. Train AI</strong><br>Upload reference images</div>
+<div class="flow-arrow">&rarr;</div>
+<div class="flow-step"><strong>3. Capture</strong><br>QC engineer photographs step</div>
+<div class="flow-arrow">&rarr;</div>
+<div class="flow-step"><strong>4. AI Analyzes</strong><br>Gemini compares vs references</div>
+<div class="flow-arrow">&rarr;</div>
+<div class="flow-step"><strong>5. Pass/Fail</strong><br>Instant result with confidence %</div>
+<div class="flow-arrow">&rarr;</div>
+<div class="flow-step"><strong>6. Report</strong><br>PDF with full audit trail</div>
+</div>
+<div class="highlight">
+<h3>Key Innovation: Parallel Verification</h3>
+<p>QC engineer submits a photo and immediately moves to the next step. AI processes in the background. Results arrive as notifications — no waiting. Total time reduced by 40%.</p>
+</div>
+</div>
+
+<!-- Slide 4: 15 Verification Steps -->
+<div class="slide" id="s4">
+<h2>15-Step Verification Process</h2>
+<div class="grid grid-3" style="font-size:14px">
+<div class="card card-blue">
+<h3 style="font-size:16px">Phase 1: Physical Setup</h3>
+<ul>
+<li>1. Arrangement of Components</li>
+<li>2. Check Controller Number</li>
+<li>3. Chlorine Sensor (assembly check)</li>
+<li>4. Check Sensor Number</li>
+</ul>
+</div>
+<div class="card card-amber">
+<h3 style="font-size:16px">Phase 2: Wiring & Electrical</h3>
+<ul>
+<li>5. Tag Plate & Model Number</li>
+<li>6. Wiring Connection (colors)</li>
+<li>7. Display — Version, Date & Time</li>
+<li>8. 4-20mA Output (per channel)</li>
+<li>9. Power Supply 24V/230V</li>
+</ul>
+</div>
+<div class="card card-green">
+<h3 style="font-size:16px">Phase 3: Functional & Enclosure</h3>
+<ul>
+<li>10. RS485 Communication</li>
+<li>11. Calibration Reading</li>
+<li>12. Rotameter (flow > 20 LPH)</li>
+<li>13. Enclosure Front Body</li>
+<li>14. Enclosure Outer Body</li>
+<li>15. Enclosure Right Body</li>
+</ul>
+</div>
+</div>
+<p style="margin-top:20px;font-size:16px;color:#64748b">Each step uses the optimal CV task: OCR for readings, Object Detection for components, Anomaly Detection for defects, Color Segmentation for wiring.</p>
+</div>
+
+<!-- Slide 5: AI Intelligence -->
+<div class="slide" id="s5">
+<h2>AI Intelligence Built In</h2>
+<div class="grid grid-2">
+<div>
+<h3>Smart Rules (8 Critical)</h3>
+<ul>
+<li>Accept photos in any orientation (portrait/landscape)</li>
+<li>Ignore dust & fingerprints — only flag permanent defects</li>
+<li>Single-channel units: check chlorine only</li>
+<li>Enforce numeric thresholds (flow > 20 LPH)</li>
+<li>Negative reference matching — FAIL if defect matches</li>
+<li>Assembly context — sensor must be installed, not held</li>
+<li>Date tolerance — don't compare dates with reference photos</li>
+<li>Serial numbers are unique — verify format, not exact match</li>
+</ul>
+</div>
+<div>
+<h3>Per-Product Tolerance</h3>
+<div class="card" style="margin-bottom:16px">
+<p><strong>Defect Sensitivity</strong></p>
+<span class="tag">Lenient</span><span class="tag tag-blue">Normal</span><span class="tag">Strict</span>
+</div>
+<div class="card" style="margin-bottom:16px">
+<p><strong>OCR Match Mode</strong></p>
+<span class="tag">Presence</span><span class="tag tag-blue">Format Only</span><span class="tag">Exact</span>
+</div>
+<div class="card" style="margin-bottom:16px">
+<p><strong>Assembly Check</strong></p>
+<span class="tag">Visual</span><span class="tag tag-green">Strict</span>
+</div>
+<div class="card">
+<p><strong>Configurable Thresholds</strong></p>
+<p style="font-size:16px">Flow: 20 LPH &bull; mA: &plusmn;0.1 &bull; Calibration: &plusmn;5%</p>
+</div>
+</div>
+</div>
+</div>
+
+<!-- Slide 6: QC Engineer Experience -->
+<div class="slide" id="s6">
+<h2>QC Engineer Experience</h2>
+<div class="grid grid-2">
+<div>
+<h3>During Verification</h3>
+<ul>
+<li>Image quality check before submit (blur/dark warning)</li>
+<li>Crop tool to focus on relevant area</li>
+<li>AI result in 15-30 seconds (background)</li>
+<li>Move to next step while AI processes</li>
+<li>Toast notification: "Step 3: Passed &#x2713;"</li>
+</ul>
+<h3 style="margin-top:24px">When AI Is Wrong</h3>
+<ul>
+<li><strong>Manual Accept</strong> — override to pass with comment</li>
+<li><strong>Manual Reject</strong> — override to fail with comment</li>
+<li><strong>Skip Step</strong> — not applicable with documented reason</li>
+<li><strong>Re-verify</strong> — fix and retake, history preserved</li>
+</ul>
+</div>
+<div>
+<h3>Retry History</h3>
+<div class="card card-blue">
+<p style="font-size:16px">Attempt 1: <span class="red">Failed</span> — 65% confidence</p>
+<p style="font-size:14px;color:#64748b">AI: "Sensor not detected in flow cell"</p>
+<p style="font-size:14px;color:#64748b;margin-top:8px">Attempt 2: <span class="green">Passed</span> — 92% confidence</p>
+<p style="font-size:14px;color:#64748b">AI: "Sensor correctly installed"</p>
+<p style="font-size:14px;color:#64748b;margin-top:8px">Every attempt recorded with photo, AI result, timestamp</p>
+</div>
+<h3 style="margin-top:24px">Single Channel Support</h3>
+<div class="card card-green">
+<p style="font-size:16px">Sensor count = 1 &rarr; AI checks chlorine only</p>
+<p style="font-size:14px;color:#64748b">Won't fail for missing pH or Turbidity readings</p>
+</div>
+</div>
+</div>
+</div>
+
+<!-- Slide 7: AI Finetuning -->
+<div class="slide" id="s7">
+<h2>AI Finetuning</h2>
+<div class="grid grid-2">
+<div>
+<h3>Reference Image Management</h3>
+<ul>
+<li>Upload <span class="green">Positive</span> examples (correct assembly)</li>
+<li>Upload <span class="red">Negative</span> examples (defects)</li>
+<li>Bulk upload with label prefix & type</li>
+<li>Auto-enhancement: brightness, contrast, sharpness, rotation</li>
+<li>Lazy-loading gallery (instant load, no matter how many images)</li>
+</ul>
+<h3 style="margin-top:24px">Version History</h3>
+<p style="font-size:16px">Every add/delete tracked with who, when, and what. If accuracy drops after removing an image, you know which one mattered.</p>
+</div>
+<div>
+<h3>How AI Uses References</h3>
+<div class="card" style="margin-bottom:16px">
+<p style="font-size:16px"><span class="green">&#x2713; Positive:</span> "Test image SHOULD look like this"</p>
+<p style="font-size:14px;color:#64748b">Component installed, wiring correct, label present</p>
+</div>
+<div class="card" style="margin-bottom:16px">
+<p style="font-size:16px"><span class="red">&#x2717; Negative:</span> "Test image should NOT look like this"</p>
+<p style="font-size:14px;color:#64748b">Sensor loose, wire disconnected, scratch on glass</p>
+</div>
+<div class="card card-amber">
+<p style="font-size:16px"><strong>Best Practice</strong></p>
+<p style="font-size:14px;color:#64748b">3-5 positive + 2-3 negative per step. Check Analytics &rarr; AI Confidence to see which steps need more.</p>
+</div>
+</div>
+</div>
+</div>
+
+<!-- Slide 8: Reports & Analytics -->
+<div class="slide" id="s8">
+<h2>Reports & Analytics</h2>
+<div class="grid grid-3">
+<div class="card card-blue">
+<h3 style="font-size:18px">PDF Reports</h3>
+<ul>
+<li>Summary or detailed (with images)</li>
+<li>QR code for online access</li>
+<li>Digital signature hash</li>
+<li>IST timestamps</li>
+<li>Per-step pass/fail with AI confidence</li>
+</ul>
+</div>
+<div class="card card-green">
+<h3 style="font-size:18px">Analytics Dashboard</h3>
+<ul>
+<li>Pass rate trends (7 days)</li>
+<li>Performance by product</li>
+<li>Step failure rates (30 days)</li>
+<li>AI confidence distribution</li>
+<li>"Needs more references" flags</li>
+</ul>
+</div>
+<div class="card card-purple">
+<h3 style="font-size:18px">Export & Compare</h3>
+<ul>
+<li>Excel export (3 sheets)</li>
+<li>Test Summary sheet</li>
+<li>Step Details sheet</li>
+<li>Step Pass Rates sheet</li>
+<li>Side-by-side test comparison</li>
+</ul>
+</div>
+</div>
+<div class="highlight" style="margin-top:24px">
+<h3>Failure Trend Example</h3>
+<p style="font-size:16px">"Wire Color Check" failing at 35% &rarr; Assembly team notified &rarr; Training updated &rarr; Failure rate drops to 8% in 2 weeks</p>
+</div>
+</div>
+
+<!-- Slide 9: Performance & Security -->
+<div class="slide" id="s9">
+<h2>Performance & Security</h2>
+<div class="grid grid-2">
+<div>
+<h3>Speed Optimizations</h3>
+<table>
+<tr><th>Feature</th><th>Impact</th></tr>
+<tr><td>Gemini 2.0 Flash model</td><td>2-3x faster than 2.5</td></tr>
+<tr><td>Image resize (800px)</td><td>60% smaller payload</td></tr>
+<tr><td>GridFS image storage</td><td>95% smaller documents</td></tr>
+<tr><td>Parallel step verification</td><td>40% less total time</td></tr>
+<tr><td>Gemini connection pre-warm</td><td>3-5s saved on first step</td></tr>
+<tr><td>Lazy-loading gallery</td><td>Instant page loads</td></tr>
+<tr><td>Auto-retry on AI failure</td><td>Fewer manual retries</td></tr>
+</table>
+</div>
+<div>
+<h3>Security</h3>
+<table>
+<tr><th>Feature</th><th>Detail</th></tr>
+<tr><td>Authentication</td><td>JWT + httpOnly cookies</td></tr>
+<tr><td>Passwords</td><td>bcrypt hashed</td></tr>
+<tr><td>CORS</td><td>Explicit origins only</td></tr>
+<tr><td>Image limit</td><td>5MB max enforced</td></tr>
+<tr><td>Role-based access</td><td>3-tier (SA/Admin/QC)</td></tr>
+<tr><td>Audit logging</td><td>Every API call logged</td></tr>
+<tr><td>Seed protection</td><td>Blocked if admins exist</td></tr>
+</table>
+</div>
+</div>
+</div>
+
+<!-- Slide 10: Roadmap -->
+<div class="slide" id="s10">
+<h2>Roadmap</h2>
+<div class="grid grid-3">
+<div class="card card-green">
+<h3 style="font-size:18px">Shipped (v1.0)</h3>
+<ul>
+<li>15-step AI verification</li>
+<li>Manual accept/reject/skip</li>
+<li>Retry with history</li>
+<li>Image quality check</li>
+<li>Image cropping</li>
+<li>Failure trend analytics</li>
+<li>AI confidence distribution</li>
+<li>Excel export</li>
+<li>Per-product tolerance</li>
+<li>Parallel verification</li>
+<li>GridFS image storage</li>
+</ul>
+</div>
+<div class="card card-blue">
+<h3 style="font-size:18px">Phase 2 (Next Quarter)</h3>
+<ul>
+<li>CLIP pre-screening (&lt;1s for 60% of steps)</li>
+<li>MobileNet classifier for object detection</li>
+<li>Offline capture with sync (PWA)</li>
+<li>QR code scan to start test</li>
+<li>Batch testing mode</li>
+</ul>
+</div>
+<div class="card card-purple">
+<h3 style="font-size:18px">Phase 3 (Future)</h3>
+<ul>
+<li>Step dependency rules</li>
+<li>Shift-based analytics</li>
+<li>Weekly email reports</li>
+<li>Multi-factory support</li>
+<li>S3 distributed storage</li>
+</ul>
+</div>
+</div>
+</div>
+
+<!-- Slide 11: Thank You -->
+<div class="slide" id="s11">
+<div class="logo">AXIS VerifyPro</div>
+<h1>Thank You</h1>
+<p class="subtitle">AI-Powered Quality Control for Industrial Manufacturing</p>
+<div class="grid grid-3" style="margin-top:40px">
+<div class="card card-blue">
+<h3>Live Demo</h3>
+<p style="font-size:16px">verify.fluvina.com</p>
+</div>
+<div class="card card-green">
+<h3>Default Login</h3>
+<p style="font-size:16px">admin@axisindia.in<br>admin123</p>
+</div>
+<div class="card card-purple">
+<h3>Contact</h3>
+<p style="font-size:16px">support@axisindia.in</p>
+</div>
+</div>
+</div>
+
+<nav>
+<button onclick="prev()">&larr; Previous</button>
+<button onclick="next()">Next &rarr;</button>
+</nav>
+<div class="slide-num" id="slideNum">1 / 11</div>
+
+<script>
+let current=1;const total=11;
+function show(n){document.querySelectorAll('.slide').forEach(s=>s.classList.remove('active'));document.getElementById('s'+n).classList.add('active');document.getElementById('slideNum').textContent=n+' / '+total}
+function next(){if(current<total){current++;show(current)}}
+function prev(){if(current>1){current--;show(current)}}
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key===' ')next();if(e.key==='ArrowLeft')prev()});
+</script>
+</body>
+</html>

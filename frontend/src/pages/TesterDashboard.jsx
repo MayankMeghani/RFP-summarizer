@@ -1,0 +1,369 @@
+import { useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import { useAuth, API } from "../App";
+import { toast } from "sonner";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
+import { Button } from "../components/ui/button";
+import { Badge } from "../components/ui/badge";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
+import { 
+  Play, 
+  CheckCircle2, 
+  XCircle, 
+  Clock, 
+  FileText,
+  ArrowRight,
+  Plus,
+  Droplets,
+  Zap,
+  Hash
+} from "lucide-react";
+
+export default function TesterDashboard() {
+  const { user, token } = useAuth();
+  const navigate = useNavigate();
+  const [products, setProducts] = useState([]);
+  const [myTests, setMyTests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showNewTest, setShowNewTest] = useState(false);
+  const [creating, setCreating] = useState(false);
+  
+  const [newTest, setNewTest] = useState({
+    product_id: "",
+    sensor_count: 1,
+    power_supply: "24W DC",
+    serial_number: ""
+  });
+
+  const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
+
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const [productsRes, testsRes] = await Promise.all([
+          axios.get(`${API}/products`, { headers }),
+          axios.get(`${API}/tests`, { headers })
+        ]);
+        setProducts(productsRes.data);
+        setMyTests(testsRes.data);
+        if (productsRes.data.length > 0) {
+          setNewTest(prev => ({ ...prev, product_id: productsRes.data[0].id }));
+        }
+      } catch (error) {
+        toast.error("Failed to load data");
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+  }, [headers]);
+
+  const handleStartTest = async () => {
+    if (!newTest.product_id) {
+      toast.error("Please select a product");
+      return;
+    }
+    
+    setCreating(true);
+    try {
+      const response = await axios.post(`${API}/tests`, newTest, { headers });
+      toast.success("Test session created!");
+      setShowNewTest(false);
+      navigate(`/tester/verify/${response.data.id}`);
+    } catch (error) {
+      toast.error("Failed to create test session");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const getStatusIcon = (status) => {
+    switch (status) {
+      case "passed": return <CheckCircle2 className="w-5 h-5 text-emerald-500" />;
+      case "failed": return <XCircle className="w-5 h-5 text-red-500" />;
+      case "in_progress": return <Clock className="w-5 h-5 text-amber-500" />;
+      default: return <Clock className="w-5 h-5 text-slate-500" />;
+    }
+  };
+
+  const getStatusBadge = (status) => {
+    const variants = {
+      passed: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+      failed: "bg-red-500/10 text-red-600 border-red-500/20",
+      in_progress: "bg-amber-500/10 text-amber-600 border-amber-500/20"
+    };
+    return (
+      <Badge variant="outline" className={variants[status] || "bg-slate-500/10"}>
+        {status.replace("_", " ")}
+      </Badge>
+    );
+  };
+
+  const selectedProduct = products.find(p => p.id === newTest.product_id);
+  const inProgressTests = myTests.filter(t => t.status === "in_progress");
+  const completedTests = myTests.filter(t => t.status !== "in_progress");
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6" data-testid="tester-dashboard">
+      {/* Welcome & Start Test */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">Welcome, {user?.name}</h2>
+          <p className="text-muted-foreground">Start a new verification or continue your tests</p>
+        </div>
+        
+        <Dialog open={showNewTest} onOpenChange={setShowNewTest}>
+          <DialogTrigger asChild>
+            <Button size="lg" className="gap-2" data-testid="start-new-test-btn">
+              <Plus className="w-5 h-5" />
+              Start New Test
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-[500px]">
+            <DialogHeader>
+              <DialogTitle>Start New Verification Test</DialogTitle>
+              <DialogDescription>Configure the product and parameters for verification</DialogDescription>
+            </DialogHeader>
+            
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <Label htmlFor="product">Product</Label>
+                <Select
+                  value={newTest.product_id}
+                  onValueChange={(value) => setNewTest({ ...newTest, product_id: value })}
+                >
+                  <SelectTrigger id="product" data-testid="select-product">
+                    <SelectValue placeholder="Select product" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {products.map((product) => (
+                      <SelectItem key={product.id} value={product.id}>
+                        <div className="flex items-center gap-2">
+                          <Droplets className="w-4 h-4 text-blue-500" />
+                          {product.name}
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {selectedProduct && (
+                <>
+                  <div className="space-y-2">
+                    <Label>Number of Sensors</Label>
+                    <div className="flex gap-2">
+                      {selectedProduct.sensor_options.map((count) => (
+                        <Button
+                          key={count}
+                          type="button"
+                          variant={newTest.sensor_count === count ? "default" : "outline"}
+                          className="flex-1"
+                          onClick={() => setNewTest({ ...newTest, sensor_count: count })}
+                          data-testid={`sensor-count-${count}`}
+                        >
+                          <Hash className="w-4 h-4 mr-1" />
+                          {count}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Power Supply</Label>
+                    <div className="flex gap-2">
+                      {selectedProduct.power_options.map((power) => (
+                        <Button
+                          key={power}
+                          type="button"
+                          variant={newTest.power_supply === power ? "default" : "outline"}
+                          className="flex-1"
+                          onClick={() => setNewTest({ ...newTest, power_supply: power })}
+                          data-testid={`power-${power.replace(/\s+/g, '-')}`}
+                        >
+                          <Zap className="w-4 h-4 mr-1" />
+                          {power}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="space-y-2">
+                <Label htmlFor="serial">Serial Number (Optional)</Label>
+                <Input
+                  id="serial"
+                  placeholder="Enter device serial number"
+                  className="font-mono"
+                  value={newTest.serial_number}
+                  onChange={(e) => setNewTest({ ...newTest, serial_number: e.target.value })}
+                  data-testid="serial-number-input"
+                />
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setShowNewTest(false)}>Cancel</Button>
+              <Button onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
+                {creating ? "Creating..." : "Start Verification"}
+                <Play className="w-4 h-4 ml-2" />
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* Stats */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card className="card-hover">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">In Progress</CardTitle>
+            <Clock className="w-4 h-4 text-amber-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-3xl font-bold font-mono text-amber-600">{inProgressTests.length}</div>
+          </CardContent>
+        </Card>
+
+        <Card className="card-hover">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Passed</CardTitle>
+            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-3xl font-bold font-mono text-emerald-600">
+              {completedTests.filter(t => t.status === "passed").length}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="card-hover">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Failed</CardTitle>
+            <XCircle className="w-4 h-4 text-red-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-3xl font-bold font-mono text-red-600">
+              {completedTests.filter(t => t.status === "failed").length}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* In Progress Tests */}
+      {inProgressTests.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Clock className="w-5 h-5 text-amber-500" />
+              Continue Testing
+            </CardTitle>
+            <CardDescription>Tests that need to be completed</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-3">
+              {inProgressTests.map((test) => (
+                <div
+                  key={test.id}
+                  className="flex items-center justify-between p-4 rounded-lg border bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                  data-testid={`continue-test-${test.id}`}
+                >
+                  <div className="flex items-center gap-4" onClick={() => navigate(`/tester/verify/${test.id}`)}>
+                    <div className="w-12 h-12 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                      <span className="text-xl font-bold font-mono text-amber-600">
+                        {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}
+                      </span>
+                    </div>
+                    <div>
+                      <p className="font-medium">{test.product_name}</p>
+                      <p className="text-sm text-muted-foreground">
+                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span> •
+                        {test.sensor_count} Sensor{test.sensor_count > 1 ? "s" : ""} •
+                        {test.power_supply}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <div className="text-right hidden sm:block">
+                      <p className="text-sm font-mono">{test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}/{test.total_steps}</p>
+                      <p className="text-xs text-muted-foreground">steps completed</p>
+                    </div>
+                    <Button size="sm" onClick={() => navigate(`/tester/verify/${test.id}`)} data-testid={`continue-btn-${test.id}`}>
+                      Continue
+                      <ArrowRight className="w-4 h-4 ml-2" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Recent Completed Tests */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle>Recent Tests</CardTitle>
+            <CardDescription>Your completed verification sessions</CardDescription>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => navigate("/tester/reports")} data-testid="view-my-reports-btn">
+            View All
+            <ArrowRight className="w-4 h-4 ml-2" />
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {completedTests.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
+              <p>No completed tests yet</p>
+              <p className="text-sm">Start a new verification to see results here</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {completedTests.slice(0, 5).map((test) => (
+                <div
+                  key={test.id}
+                  className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors cursor-pointer"
+                  onClick={() => navigate(`/tester/verify/${test.id}`)}
+                  data-testid={`completed-test-${test.id}`}
+                >
+                  <div className="flex items-center gap-3">
+                    {getStatusIcon(test.status)}
+                    <div>
+                      <p className="font-medium text-sm">{test.product_name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="text-right hidden sm:block">
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(test.started_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                    {getStatusBadge(test.status)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
