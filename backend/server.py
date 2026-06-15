@@ -121,7 +121,7 @@ async def verify_db_access():
     # Pre-warm Gemini connection
     try:
         api_key = os.environ.get('GEMINI_API_KEY', '').strip()
-        if api_key and len(api_key) > 30 and api_key.startswith('AIza'):
+        if api_key and len(api_key) > 30:
             from google import genai as google_genai
             _client = google_genai.Client(api_key=api_key)
             _client.models.generate_content(model=GEMINI_MODEL, contents="hi")
@@ -146,7 +146,7 @@ logger = logging.getLogger(__name__)
 
 # Startup diagnostic: verify critical env vars
 _gemini_key = os.environ.get('GEMINI_API_KEY', '').strip()
-if _gemini_key and len(_gemini_key) > 30 and _gemini_key.startswith('AIza'):
+if _gemini_key and len(_gemini_key) > 30:
     logger.info(f"[STARTUP] GEMINI_API_KEY loaded: {_gemini_key[:8]}...{_gemini_key[-4:]} (len={len(_gemini_key)})")
 elif _gemini_key:
     logger.error(f"[STARTUP] GEMINI_API_KEY appears INVALID (len={len(_gemini_key)}, starts='{_gemini_key[:8]}'). Looks like a placeholder — set a real key!")
@@ -909,7 +909,7 @@ async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_val
             logger.error("GEMINI_API_KEY not configured in environment")
             return {"status": "error", "message": "Gemini API key not configured", "confidence": 0}
 
-        if len(api_key) < 30 or not api_key.startswith('AIza'):
+        if len(api_key) < 30:
             logger.error(f"GEMINI_API_KEY is a placeholder or invalid (len={len(api_key)})")
             return {"status": "error", "message": "Invalid Gemini API key", "confidence": 0}
 
@@ -936,29 +936,13 @@ async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_val
         api_start = _time.time()
         response_text = None
 
-        # Try new google.genai SDK first
-        try:
-            from google import genai as google_genai
-            client = google_genai.Client(api_key=api_key)
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=[{"parts": content_parts}]
-            )
-            response_text = response.text.strip()
-            logger.info(f"[AI] Used google.genai SDK successfully")
-        except Exception as e1:
-            logger.warning(f"[AI] google.genai failed: {e1}, trying google.generativeai...")
-            # Fallback to old SDK
-            try:
-                import google.generativeai as genai_old
-                genai_old.configure(api_key=api_key)
-                model = genai_old.GenerativeModel(GEMINI_MODEL)
-                content = [prompt] + images
-                response = model.generate_content(content)
-                response_text = response.text.strip()
-                logger.info(f"[AI] Used google.generativeai SDK (legacy)")
-            except Exception as e2:
-                raise Exception(f"Both SDKs failed. New: {e1}. Old: {e2}")
+        from google import genai as google_genai
+        client = google_genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=[{"parts": content_parts}]
+        )
+        response_text = response.text.strip()
 
         api_elapsed = _time.time() - api_start
         result = _parse_ai_response(response_text, num_refs)
@@ -1031,7 +1015,7 @@ RESPONSE STYLE:
 async def chat_with_ai(message: str, history: list = None) -> str:
     """Answer a free-form help question using Gemini (text only). Returns the assistant reply text."""
     api_key = os.environ.get('GEMINI_API_KEY', '').strip()
-    if not api_key or len(api_key) < 30 or not api_key.startswith('AIza'):
+    if not api_key or len(api_key) < 30:
         logger.error("[HELP-CHAT] GEMINI_API_KEY not configured or invalid")
         raise HTTPException(status_code=503, detail="AI assistant is not configured")
 
@@ -1053,26 +1037,13 @@ async def chat_with_ai(message: str, history: list = None) -> str:
         full_prompt += f"\n\nCONVERSATION SO FAR:\n{transcript}"
     full_prompt += f"\n\nUser: {message}\nAssistant:"
 
-    # Try new google.genai SDK first, fall back to legacy (same pattern as analyze_image_with_ai)
-    try:
-        from google import genai as google_genai
-        client = google_genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=[{"parts": [{"text": full_prompt}]}]
-        )
-        return response.text.strip()
-    except Exception as e1:
-        logger.warning(f"[HELP-CHAT] google.genai failed: {e1}, trying google.generativeai...")
-        try:
-            import google.generativeai as genai_old
-            genai_old.configure(api_key=api_key)
-            model = genai_old.GenerativeModel(GEMINI_MODEL)
-            response = model.generate_content(full_prompt)
-            return response.text.strip()
-        except Exception as e2:
-            logger.error(f"[HELP-CHAT] Both SDKs failed. New: {e1}. Old: {e2}")
-            raise HTTPException(status_code=502, detail="AI assistant is temporarily unavailable")
+    from google import genai as google_genai
+    client = google_genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=GEMINI_MODEL,
+        contents=[{"parts": [{"text": full_prompt}]}]
+    )
+    return response.text.strip()
 
 
 class HelpChatMessage(BaseModel):
@@ -4942,10 +4913,10 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
 async def _extract_details_for_qc_report(test_id: str, session: dict):
     import json as _json
     try:
-        import google.generativeai as genai
+        from google import genai as google_genai
 
         api_key = os.environ.get('GEMINI_API_KEY', '').strip()
-        if not api_key or len(api_key) < 30 or not api_key.startswith('AIza'):
+        if not api_key or len(api_key) < 30:
             logger.warning("[CustomQC] Gemini API key not configured or invalid, skipping extraction")
             await db.test_sessions.update_one(
                 {"id": test_id},
@@ -4953,8 +4924,7 @@ async def _extract_details_for_qc_report(test_id: str, session: dict):
             )
             return
 
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-2.5-flash')
+        genai_client = google_genai.Client(api_key=api_key)
 
         extracted = {}
         step_results = session.get("step_results", [])
@@ -4991,12 +4961,16 @@ async def _extract_details_for_qc_report(test_id: str, session: dict):
                 continue
 
             try:
-                import PIL.Image
                 img_data = base64.b64decode(image_b64)
-                img = PIL.Image.open(BytesIO(img_data))
-                img.load()
-
-                response = model.generate_content([prompt, img])
+                img_b64_str = image_b64 if isinstance(image_b64, str) else base64.b64encode(img_data).decode()
+                content_parts = [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": img_b64_str}}
+                ]
+                response = genai_client.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=[{"parts": content_parts}]
+                )
                 response_text = response.text.strip()
 
                 cleaned = response_text
