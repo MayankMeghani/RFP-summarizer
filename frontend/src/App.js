@@ -22,22 +22,23 @@ import HelpPage from "./pages/HelpPage";
 import Layout from "./components/Layout";
 import { CompressionProvider } from "./utils/CompressionContext";
 
-// Smart backend URL detection:
-// If the baked-in env URL points to a different domain than where we're running,
-// fall back to current origin. This ensures a single build works across
-// preview, production, and custom domains without CORS issues.
-const BACKEND_URL = (() => {
-  const envUrl = process.env.REACT_APP_BACKEND_URL;
-  if (!envUrl) return window.location.origin;
-  try {
-    if (new URL(envUrl).origin !== window.location.origin) {
-      return window.location.origin;
-    }
-    return envUrl;
-  } catch {
-    return window.location.origin;
-  }
-})();
+// // Smart backend URL detection:
+// // If the baked-in env URL points to a different domain than where we're running,
+// // fall back to current origin. This ensures a single build works across
+// // preview, production, and custom domains without CORS issues.
+// const BACKEND_URL = (() => {
+//   const envUrl = process.env.REACT_APP_BACKEND_URL;
+//   if (!envUrl) return window.location.origin;
+//   try {
+//     if (new URL(envUrl).origin !== window.location.origin) {
+//       return window.location.origin;
+//     }
+//     return envUrl;
+//   } catch {
+//     return window.location.origin;
+//   }
+// })();
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || window.location.origin;
 export const API = `${BACKEND_URL}/api`;
 
 // Configure axios to send httpOnly cookies with every request
