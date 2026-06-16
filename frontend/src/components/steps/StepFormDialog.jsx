@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -8,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
-import { Upload, Loader2, HelpCircle, Brain, ShieldAlert } from "lucide-react";
+import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X } from "lucide-react";
 
 export const StepFormDialog = ({
   open,
@@ -24,6 +25,24 @@ export const StepFormDialog = ({
   onPhaseChange,
   onSubmit
 }) => {
+  const [newExpKey, setNewExpKey] = useState("");
+  const [newExpVal, setNewExpVal] = useState("");
+
+  const addExpectedValue = () => {
+    const key = newExpKey.trim();
+    if (!key) return;
+    const parsed = newExpVal === "true" ? true : newExpVal === "false" ? false : isNaN(newExpVal) || newExpVal === "" ? newExpVal : Number(newExpVal);
+    setFormData({ ...formData, expected_values: { ...(formData.expected_values || {}), [key]: parsed } });
+    setNewExpKey("");
+    setNewExpVal("");
+  };
+
+  const removeExpectedValue = (key) => {
+    const next = { ...(formData.expected_values || {}) };
+    delete next[key];
+    setFormData({ ...formData, expected_values: next });
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[600px] max-h-[90vh]" data-testid="step-form-dialog">
@@ -186,6 +205,49 @@ export const StepFormDialog = ({
                 onChange={(e) => setFormData({ ...formData, pass_criteria: e.target.value })}
                 data-testid="step-pass-criteria-input"
               />
+            </div>
+
+            {/* Expected Values */}
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <Brain className="w-4 h-4 text-purple-500" />
+                Expected Values
+                <span className="text-xs text-muted-foreground font-normal">(hints passed to AI)</span>
+              </Label>
+              {Object.entries(formData.expected_values || {}).length > 0 && (
+                <div className="flex flex-wrap gap-1 mb-2">
+                  {Object.entries(formData.expected_values || {}).map(([k, v]) => (
+                    <Badge key={k} variant="secondary" className="gap-1 font-mono text-xs">
+                      {k}: {String(v)}
+                      <button type="button" onClick={() => removeExpectedValue(k)} className="ml-1 hover:text-destructive">
+                        <X className="w-3 h-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <Input
+                  placeholder="key (e.g. sensor_present)"
+                  value={newExpKey}
+                  onChange={(e) => setNewExpKey(e.target.value)}
+                  className="font-mono text-sm h-8"
+                  onKeyDown={(e) => e.key === "Enter" && addExpectedValue()}
+                />
+                <Input
+                  placeholder="value (true / false / number / text)"
+                  value={newExpVal}
+                  onChange={(e) => setNewExpVal(e.target.value)}
+                  className="font-mono text-sm h-8"
+                  onKeyDown={(e) => e.key === "Enter" && addExpectedValue()}
+                />
+                <Button type="button" size="sm" variant="outline" onClick={addExpectedValue} className="h-8 px-2">
+                  <Plus className="w-4 h-4" />
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Use <code className="text-xs bg-muted px-1 rounded">true</code> / <code className="text-xs bg-muted px-1 rounded">false</code> for booleans, numbers for numeric checks, or text for string values.
+              </p>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border p-3">

@@ -34,9 +34,10 @@ export default function TesterDashboard() {
   
   const [newTest, setNewTest] = useState({
     product_id: "",
-    sensor_count: 1,
-    power_supply: "24W DC",
-    serial_number: ""
+    sensor_count: null,
+    power_supply: null,
+    serial_number: "",
+    custom_values: {}
   });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -51,7 +52,7 @@ export default function TesterDashboard() {
         setProducts(productsRes.data);
         setMyTests(testsRes.data);
         if (productsRes.data.length > 0) {
-          setNewTest(prev => ({ ...prev, product_id: productsRes.data[0].id }));
+          setNewTest(prev => ({ ...prev, product_id: productsRes.data[0].id, custom_values: {} }));
         }
       } catch (error) {
         toast.error("Failed to load data");
@@ -66,6 +67,13 @@ export default function TesterDashboard() {
     if (!newTest.product_id) {
       toast.error("Please select a product");
       return;
+    }
+    const requiredFields = (selectedProduct?.test_input_fields || []).filter(f => f.required);
+    for (const field of requiredFields) {
+      if (!newTest.custom_values[field.key] && newTest.custom_values[field.key] !== 0) {
+        toast.error(`${field.label} is required`);
+        return;
+      }
     }
     
     setCreating(true);
@@ -142,7 +150,7 @@ export default function TesterDashboard() {
                 <Label htmlFor="product">Product</Label>
                 <Select
                   value={newTest.product_id}
-                  onValueChange={(value) => setNewTest({ ...newTest, product_id: value })}
+                  onValueChange={(value) => setNewTest({ ...newTest, product_id: value, custom_values: {} })}
                 >
                   <SelectTrigger id="product" data-testid="select-product">
                     <SelectValue placeholder="Select product" />
@@ -160,46 +168,74 @@ export default function TesterDashboard() {
                 </Select>
               </div>
 
-              {selectedProduct && (
-                <>
-                  <div className="space-y-2">
-                    <Label>Number of Sensors</Label>
-                    <div className="flex gap-2">
-                      {selectedProduct.sensor_options.map((count) => (
-                        <Button
-                          key={count}
-                          type="button"
-                          variant={newTest.sensor_count === count ? "default" : "outline"}
-                          className="flex-1"
-                          onClick={() => setNewTest({ ...newTest, sensor_count: count })}
-                          data-testid={`sensor-count-${count}`}
-                        >
-                          <Hash className="w-4 h-4 mr-1" />
-                          {count}
-                        </Button>
-                      ))}
-                    </div>
+              {selectedProduct && selectedProduct.sensor_options && selectedProduct.sensor_options.length > 0 && (
+                <div className="space-y-2">
+                  <Label>Number of Sensors</Label>
+                  <div className="flex gap-2">
+                    {selectedProduct.sensor_options.map((count) => (
+                      <Button
+                        key={count}
+                        type="button"
+                        variant={newTest.sensor_count === count ? "default" : "outline"}
+                        className="flex-1"
+                        onClick={() => setNewTest({ ...newTest, sensor_count: count })}
+                        data-testid={`sensor-count-${count}`}
+                      >
+                        <Hash className="w-4 h-4 mr-1" />
+                        {count}
+                      </Button>
+                    ))}
                   </div>
+                </div>
+              )}
 
-                  <div className="space-y-2">
-                    <Label>Power Supply</Label>
-                    <div className="flex gap-2">
-                      {selectedProduct.power_options.map((power) => (
-                        <Button
-                          key={power}
-                          type="button"
-                          variant={newTest.power_supply === power ? "default" : "outline"}
-                          className="flex-1"
-                          onClick={() => setNewTest({ ...newTest, power_supply: power })}
-                          data-testid={`power-${power.replace(/\s+/g, '-')}`}
-                        >
-                          <Zap className="w-4 h-4 mr-1" />
-                          {power}
-                        </Button>
-                      ))}
-                    </div>
+              {selectedProduct && selectedProduct.power_options && selectedProduct.power_options.length > 0 && (
+                <div className="space-y-2">
+                  <Label>Power Supply</Label>
+                  <div className="flex gap-2">
+                    {selectedProduct.power_options.map((power) => (
+                      <Button
+                        key={power}
+                        type="button"
+                        variant={newTest.power_supply === power ? "default" : "outline"}
+                        className="flex-1"
+                        onClick={() => setNewTest({ ...newTest, power_supply: power })}
+                        data-testid={`power-${power.replace(/\s+/g, '-')}`}
+                      >
+                        <Zap className="w-4 h-4 mr-1" />
+                        {power}
+                      </Button>
+                    ))}
                   </div>
-                </>
+                </div>
+              )}
+
+              {selectedProduct && selectedProduct.test_input_fields && selectedProduct.test_input_fields.length > 0 && (
+                <div className="space-y-3 border-t pt-3">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Verification Parameters</p>
+                  {selectedProduct.test_input_fields.map((field) => (
+                    <div key={field.key} className="space-y-1">
+                      <Label htmlFor={`custom-${field.key}`} className="flex items-center gap-1">
+                        {field.label}
+                        {field.required && <span className="text-destructive text-xs">*</span>}
+                      </Label>
+                      <Input
+                        id={`custom-${field.key}`}
+                        type={field.type === "number" ? "number" : "text"}
+                        placeholder={field.placeholder || ""}
+                        className={field.type === "number" ? "font-mono" : ""}
+                        value={newTest.custom_values[field.key] || ""}
+                        onChange={(e) => setNewTest({
+                          ...newTest,
+                          custom_values: {
+                            ...newTest.custom_values,
+                            [field.key]: field.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value
+                          }
+                        })}
+                      />
+                    </div>
+                  ))}
+                </div>
               )}
 
               <div className="space-y-2">

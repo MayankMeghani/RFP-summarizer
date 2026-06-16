@@ -9,12 +9,13 @@ import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
 import { Badge } from "../components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { Switch } from "../components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
-import { 
-  Plus, 
-  Pencil, 
-  Trash2, 
+import {
+  Plus,
+  Pencil,
+  Trash2,
   Package,
   Droplets,
   Flame,
@@ -24,7 +25,9 @@ import {
   Wind,
   Layers,
   Hash,
-  Loader2
+  Loader2,
+  X,
+  ClipboardList
 } from "lucide-react";
 
 const ICON_MAP = {
@@ -49,8 +52,6 @@ export default function ProductsPage() {
     defect_sensitivity: "normal",
     ocr_match_mode: "format_only",
     assembly_check: "strict",
-    flow_threshold_lph: 20,
-    ma_tolerance: 0.1,
     calibration_tolerance_percent: 5,
     custom_rules: ""
   };
@@ -59,10 +60,12 @@ export default function ProductsPage() {
     name: "",
     description: "",
     product_type_id: "",
-    sensor_options: [1, 2, 3],
-    power_options: ["24W DC", "230W AC"],
+    sensor_options: null,
+    power_options: null,
+    test_input_fields: [],
     tolerance_config: { ...defaultTolerance }
   });
+  const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "" });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
@@ -97,8 +100,9 @@ export default function ProductsPage() {
         name: product.name,
         description: product.description,
         product_type_id: product.product_type_id || "",
-        sensor_options: product.sensor_options,
-        power_options: product.power_options,
+        sensor_options: product.sensor_options || null,
+        power_options: product.power_options || null,
+        test_input_fields: product.test_input_fields || [],
         tolerance_config: product.tolerance_config || { ...defaultTolerance }
       });
     } else {
@@ -108,26 +112,25 @@ export default function ProductsPage() {
         name: "",
         description: "",
         product_type_id: defaultType?.id || "",
-        sensor_options: defaultType?.default_sensor_options || [1, 2, 3],
-        power_options: defaultType?.default_power_options || ["24W DC", "230W AC"],
+        sensor_options: defaultType?.default_sensor_options || null,
+        power_options: defaultType?.default_power_options || null,
+        test_input_fields: defaultType?.default_test_input_fields || [],
         tolerance_config: { ...defaultTolerance }
       });
     }
+    setNewField({ label: "", type: "text", required: true, placeholder: "" });
     setShowDialog(true);
   };
 
   const handleProductTypeChange = (typeId) => {
     const selectedType = productTypes.find(t => t.id === typeId);
-    if (selectedType && !editingProduct) {
-      setFormData({
-        ...formData,
-        product_type_id: typeId,
-        sensor_options: selectedType.default_sensor_options,
-        power_options: selectedType.default_power_options
-      });
-    } else {
-      setFormData({ ...formData, product_type_id: typeId });
-    }
+    setFormData({
+      ...formData,
+      product_type_id: typeId,
+      sensor_options: selectedType?.default_sensor_options || null,
+      power_options: selectedType?.default_power_options || null,
+      test_input_fields: selectedType?.default_test_input_fields || [],
+    });
   };
 
   const handleSubmit = async () => {
@@ -171,7 +174,7 @@ export default function ProductsPage() {
   };
 
   const toggleSensorOption = (sensor) => {
-    const current = formData.sensor_options;
+    const current = formData.sensor_options || [];
     if (current.includes(sensor)) {
       if (current.length > 1) {
         setFormData({ ...formData, sensor_options: current.filter(s => s !== sensor) });
@@ -182,7 +185,7 @@ export default function ProductsPage() {
   };
 
   const togglePowerOption = (power) => {
-    const current = formData.power_options;
+    const current = formData.power_options || [];
     if (current.includes(power)) {
       if (current.length > 1) {
         setFormData({ ...formData, power_options: current.filter(p => p !== power) });
@@ -283,47 +286,138 @@ export default function ProductsPage() {
                 />
               </div>
 
-              {selectedType && (
-                <>
-                  <div className="space-y-2">
-                    <Label>Sensor Options</Label>
-                    <div className="flex gap-2 flex-wrap">
-                      {selectedType.default_sensor_options.map((sensor) => (
-                        <Button
-                          key={sensor}
-                          type="button"
-                          variant={formData.sensor_options.includes(sensor) ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => toggleSensorOption(sensor)}
-                          data-testid={`sensor-option-${sensor}`}
-                        >
-                          <Hash className="w-4 h-4 mr-1" />
-                          {sensor}
-                        </Button>
-                      ))}
-                    </div>
+              {selectedType && selectedType.default_sensor_options && selectedType.default_sensor_options.length > 0 && (
+                <div className="space-y-2">
+                  <Label>Sensor Count Options</Label>
+                  <div className="flex gap-2 flex-wrap">
+                    {selectedType.default_sensor_options.map((sensor) => (
+                      <Button
+                        key={sensor}
+                        type="button"
+                        variant={(formData.sensor_options || []).includes(sensor) ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => toggleSensorOption(sensor)}
+                        data-testid={`sensor-option-${sensor}`}
+                      >
+                        <Hash className="w-4 h-4 mr-1" />
+                        {sensor}
+                      </Button>
+                    ))}
                   </div>
-
-                  <div className="space-y-2">
-                    <Label>Power Options</Label>
-                    <div className="flex gap-2 flex-wrap">
-                      {selectedType.default_power_options.map((power) => (
-                        <Button
-                          key={power}
-                          type="button"
-                          variant={formData.power_options.includes(power) ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => togglePowerOption(power)}
-                          data-testid={`power-option-${power.replace(/\s+/g, '-')}`}
-                        >
-                          <Zap className="w-4 h-4 mr-1" />
-                          {power}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                </>
+                </div>
               )}
+
+              {selectedType && selectedType.default_power_options && selectedType.default_power_options.length > 0 && (
+                <div className="space-y-2">
+                  <Label>Power Supply Options</Label>
+                  <div className="flex gap-2 flex-wrap">
+                    {selectedType.default_power_options.map((power) => (
+                      <Button
+                        key={power}
+                        type="button"
+                        variant={(formData.power_options || []).includes(power) ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => togglePowerOption(power)}
+                        data-testid={`power-option-${power.replace(/\s+/g, '-')}`}
+                      >
+                        <Zap className="w-4 h-4 mr-1" />
+                        {power}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Test Input Fields */}
+            <div className="space-y-3 border-t pt-4">
+              <Label className="flex items-center gap-2 text-sm font-semibold">
+                <ClipboardList className="w-4 h-4 text-purple-500" />
+                Test Input Fields
+                <span className="text-xs text-muted-foreground font-normal">
+                  (QC engineer fills these when starting a test)
+                </span>
+              </Label>
+
+              {formData.test_input_fields.length > 0 && (
+                <div className="space-y-2">
+                  {formData.test_input_fields.map((field, idx) => (
+                    <div key={idx} className="flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate">{field.label}</p>
+                        <p className="text-xs text-muted-foreground font-mono">{field.key} · {field.type}{field.required ? " · required" : ""}</p>
+                      </div>
+                      <Button
+                        type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
+                        onClick={() => setFormData({
+                          ...formData,
+                          test_input_fields: formData.test_input_fields.filter((_, i) => i !== idx)
+                        })}
+                      >
+                        <X className="w-3 h-3" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">Field Label</Label>
+                  <Input
+                    placeholder="e.g., Batch Number"
+                    value={newField.label}
+                    onChange={(e) => setNewField({ ...newField, label: e.target.value })}
+                    className="h-8 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Type</Label>
+                  <Select value={newField.type} onValueChange={(v) => setNewField({ ...newField, type: v })}>
+                    <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="text">Text</SelectItem>
+                      <SelectItem value="number">Number</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1 col-span-2">
+                  <Label className="text-xs">Placeholder (optional hint)</Label>
+                  <Input
+                    placeholder="e.g., Enter batch number from label"
+                    value={newField.placeholder}
+                    onChange={(e) => setNewField({ ...newField, placeholder: e.target.value })}
+                    className="h-8 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    checked={newField.required}
+                    onCheckedChange={(v) => setNewField({ ...newField, required: v })}
+                  />
+                  <Label className="text-xs">Required</Label>
+                </div>
+                <Button
+                  type="button" variant="outline" size="sm"
+                  onClick={() => {
+                    if (!newField.label.trim()) return;
+                    const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+                    if (formData.test_input_fields.some(f => f.key === key)) {
+                      toast.error("A field with this label already exists");
+                      return;
+                    }
+                    setFormData({
+                      ...formData,
+                      test_input_fields: [...formData.test_input_fields, { ...newField, key }]
+                    });
+                    setNewField({ label: "", type: "text", required: true, placeholder: "" });
+                  }}
+                >
+                  <Plus className="w-3 h-3 mr-1" /> Add Field
+                </Button>
+              </div>
             </div>
 
             {/* Tolerance Configuration */}
@@ -362,15 +456,7 @@ export default function ProductsPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Min Flow (LPH)</Label>
-                  <Input type="number" className="h-8 text-xs" value={formData.tolerance_config?.flow_threshold_lph || 20} onChange={(e) => setFormData({...formData, tolerance_config: {...formData.tolerance_config, flow_threshold_lph: Number(e.target.value)}})} />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">4-20mA Tolerance (mA)</Label>
-                  <Input type="number" step="0.01" className="h-8 text-xs" value={formData.tolerance_config?.ma_tolerance || 0.1} onChange={(e) => setFormData({...formData, tolerance_config: {...formData.tolerance_config, ma_tolerance: Number(e.target.value)}})} />
-                </div>
-                <div className="space-y-1">
+<div className="space-y-1">
                   <Label className="text-xs">Calibration Tolerance (%)</Label>
                   <Input type="number" className="h-8 text-xs" value={formData.tolerance_config?.calibration_tolerance_percent || 5} onChange={(e) => setFormData({...formData, tolerance_config: {...formData.tolerance_config, calibration_tolerance_percent: Number(e.target.value)}})} />
                 </div>
@@ -435,22 +521,26 @@ export default function ProductsPage() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <div className="flex gap-1">
-                          {product.sensor_options.map((s) => (
-                            <Badge key={s} variant="secondary" className="font-mono">
-                              {s}
-                            </Badge>
-                          ))}
-                        </div>
+                        {product.sensor_options && product.sensor_options.length > 0 ? (
+                          <div className="flex gap-1">
+                            {product.sensor_options.map((s) => (
+                              <Badge key={s} variant="secondary" className="font-mono">{s}</Badge>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground text-sm">—</span>
+                        )}
                       </TableCell>
                       <TableCell>
-                        <div className="flex gap-1 flex-wrap">
-                          {product.power_options.map((p) => (
-                            <Badge key={p} variant="secondary" className="text-xs">
-                              {p}
-                            </Badge>
-                          ))}
-                        </div>
+                        {product.power_options && product.power_options.length > 0 ? (
+                          <div className="flex gap-1 flex-wrap">
+                            {product.power_options.map((p) => (
+                              <Badge key={p} variant="secondary" className="text-xs">{p}</Badge>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground text-sm">—</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-muted-foreground text-sm">
                         {new Date(product.created_at).toLocaleDateString()}

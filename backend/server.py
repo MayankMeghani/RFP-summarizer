@@ -121,7 +121,7 @@ async def verify_db_access():
     # Pre-warm Gemini connection
     try:
         api_key = os.environ.get('GEMINI_API_KEY', '').strip()
-        if api_key and len(api_key) > 30:
+        if api_key and len(api_key) > 50:
             from google import genai as google_genai
             _client = google_genai.Client(api_key=api_key)
             _client.models.generate_content(model=GEMINI_MODEL, contents="hi")
@@ -146,7 +146,7 @@ logger = logging.getLogger(__name__)
 
 # Startup diagnostic: verify critical env vars
 _gemini_key = os.environ.get('GEMINI_API_KEY', '').strip()
-if _gemini_key and len(_gemini_key) > 30:
+if _gemini_key and len(_gemini_key) > 50 :
     logger.info(f"[STARTUP] GEMINI_API_KEY loaded: {_gemini_key[:8]}...{_gemini_key[-4:]} (len={len(_gemini_key)})")
 elif _gemini_key:
     logger.error(f"[STARTUP] GEMINI_API_KEY appears INVALID (len={len(_gemini_key)}, starts='{_gemini_key[:8]}'). Looks like a placeholder — set a real key!")
@@ -296,13 +296,21 @@ class StepReferenceImage(BaseModel):
 
 # ==================== PRODUCT TYPE MODELS ====================
 
+class TestInputField(BaseModel):
+    key: str            # machine key used in custom_values dict
+    label: str          # display label shown to QC engineer
+    type: str = "text"  # "text" or "number"
+    required: bool = True
+    placeholder: Optional[str] = None
+
 class ProductTypeCreate(BaseModel):
     name: str
     code: str  # e.g., water_analyzer, gas_analyzer
     description: str
     icon: str = "droplets"  # Icon name for UI
-    default_sensor_options: List[int] = [1, 2, 3]
-    default_power_options: List[str] = ["24W DC", "230W AC"]
+    default_sensor_options: Optional[List[int]] = None
+    default_power_options: Optional[List[str]] = None
+    default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
     report_template: Optional[Dict[str, Any]] = None
 
@@ -312,8 +320,9 @@ class ProductTypeResponse(BaseModel):
     code: str
     description: str
     icon: str
-    default_sensor_options: List[int]
-    default_power_options: List[str]
+    default_sensor_options: Optional[List[int]] = None
+    default_power_options: Optional[List[str]] = None
+    default_test_input_fields: Optional[List[Dict[str, Any]]] = None
     default_phases: List[str]
     report_template: Optional[Dict[str, Any]] = None
     created_at: str
@@ -324,8 +333,9 @@ class ProductCreate(BaseModel):
     description: str
     product_type_id: str  # Reference to ProductType
     product_type: str = ""  # Will be populated from ProductType
-    sensor_options: List[int] = [1, 2, 3]
-    power_options: List[str] = ["24W DC", "230W AC"]
+    sensor_options: Optional[List[int]] = None
+    power_options: Optional[List[str]] = None
+    test_input_fields: Optional[List[Dict[str, Any]]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
 
 class ProductResponse(BaseModel):
@@ -335,8 +345,9 @@ class ProductResponse(BaseModel):
     product_type_id: str
     product_type: str
     product_type_name: Optional[str] = None
-    sensor_options: List[int] = [1, 2, 3]
-    power_options: List[str] = ["24W DC", "230W AC"]
+    sensor_options: Optional[List[int]] = None
+    power_options: Optional[List[str]] = None
+    test_input_fields: Optional[List[Dict[str, Any]]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
     created_at: Optional[str] = None
     created_by: Optional[str] = None
@@ -394,9 +405,10 @@ class ParameterResponse(BaseModel):
 
 class TestSessionCreate(BaseModel):
     product_id: str
-    sensor_count: int
-    power_supply: str
+    sensor_count: Optional[int] = None
+    power_supply: Optional[str] = None
     serial_number: Optional[str] = None
+    custom_values: Optional[Dict[str, Any]] = None
 
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB
 
@@ -435,9 +447,10 @@ class TestSessionResponse(BaseModel):
     id: str
     product_id: str
     product_name: str
-    sensor_count: int
-    power_supply: str
+    sensor_count: Optional[int] = None
+    power_supply: Optional[str] = None
     serial_number: Optional[str] = None
+    custom_values: Optional[Dict[str, Any]] = None
     status: str  # in_progress, passed, failed
     current_step: int
     total_steps: int
@@ -716,6 +729,11 @@ PASS CRITERIA: {step_info.get('pass_criteria', 'Visual inspection pass')}
     if step_info.get("_power_info"):
         prompt += f"\nPOWER SUPPLY: {step_info['_power_info']}"
 
+    if step_info.get("_custom_values"):
+        prompt += "\n\nTEST-SPECIFIC VALUES (provided by QC engineer for this unit):"
+        for k, v in step_info["_custom_values"].items():
+            prompt += f"\n- {k}: {v}"
+
     if step_info.get("_tolerance_config"):
         tc = step_info["_tolerance_config"]
         prompt += "\n\nPRODUCT TOLERANCE CONFIGURATION:"
@@ -725,10 +743,6 @@ PASS CRITERIA: {step_info.get('pass_criteria', 'Visual inspection pass')}
             prompt += f"\n- OCR Match Mode: {tc['ocr_match_mode']} (exact=must match precisely, format_only=just verify format is correct and readable, presence=just verify text exists)"
         if tc.get("assembly_check"):
             prompt += f"\n- Assembly Verification: {tc['assembly_check']} (strict=component must be installed in correct position, visual=component must be visible in image)"
-        if tc.get("flow_threshold_lph"):
-            prompt += f"\n- Minimum Flow Rate: {tc['flow_threshold_lph']} LPH"
-        if tc.get("ma_tolerance"):
-            prompt += f"\n- 4-20mA Tolerance: ±{tc['ma_tolerance']}mA"
         if tc.get("calibration_tolerance_percent"):
             prompt += f"\n- Calibration Tolerance: ±{tc['calibration_tolerance_percent']}%"
         if tc.get("custom_rules"):
@@ -2424,20 +2438,24 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
                 {"step_id": step_id}, {"_id": 0}
             ).to_list(5)
 
-            # Add session context (sensor_count, power_supply) so AI knows unit configuration
-            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"sensor_count": 1, "power_supply": 1, "serial_number": 1, "_id": 0})
+            # Add session context so AI knows unit configuration
+            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"sensor_count": 1, "power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
             step_with_context = {**step}
             if session_ctx:
-                sensor_count = session_ctx.get("sensor_count", 1)
-                power_supply = session_ctx.get("power_supply", "")
+                sensor_count = session_ctx.get("sensor_count")
+                power_supply = session_ctx.get("power_supply")
                 step_with_context["_sensor_count"] = sensor_count
                 step_with_context["_power_supply"] = power_supply
                 step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
-                step_with_context["_channel_info"] = f"This unit has {sensor_count} sensor channel(s). " + (
-                    "Single channel = chlorine ONLY. Do not require pH or Turbidity." if int(sensor_count) == 1
-                    else f"{sensor_count} channels configured."
-                )
+                if sensor_count is not None:
+                    step_with_context["_channel_info"] = f"This unit has {sensor_count} sensor channel(s). " + (
+                        "Single channel = chlorine ONLY. Do not require pH or Turbidity." if int(sensor_count) == 1
+                        else f"{sensor_count} channels configured."
+                    )
                 step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
+                custom_values = session_ctx.get("custom_values")
+                if custom_values:
+                    step_with_context["_custom_values"] = custom_values
 
             if tolerance_config:
                 step_with_context["_tolerance_config"] = tolerance_config

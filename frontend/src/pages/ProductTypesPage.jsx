@@ -11,6 +11,7 @@ import { Badge } from "../components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { Switch } from "../components/ui/switch";
 import {
   Plus,
   Pencil,
@@ -26,7 +27,8 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
-  X
+  X,
+  Hash
 } from "lucide-react";
 
 const ICON_OPTIONS = [
@@ -56,12 +58,16 @@ export default function ProductTypesPage() {
     code: "",
     description: "",
     icon: "droplets",
+    has_sensor_config: false,
+    has_power_config: false,
     default_sensor_options: [1, 2, 3],
     default_power_options: ["24W DC", "230W AC"],
+    default_test_input_fields: [],
     default_phases: ["phase_1", "phase_2", "phase_3"],
     report_template: null,
   });
   const [showReportTemplate, setShowReportTemplate] = useState(false);
+  const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "" });
 
   const [newSensor, setNewSensor] = useState("");
   const [newPower, setNewPower] = useState("");
@@ -91,11 +97,15 @@ export default function ProductTypesPage() {
         code: type.code,
         description: type.description,
         icon: type.icon,
-        default_sensor_options: type.default_sensor_options,
-        default_power_options: type.default_power_options,
+        has_sensor_config: !!(type.default_sensor_options && type.default_sensor_options.length > 0),
+        has_power_config: !!(type.default_power_options && type.default_power_options.length > 0),
+        default_sensor_options: type.default_sensor_options || [1, 2, 3],
+        default_power_options: type.default_power_options || ["24W DC", "230W AC"],
+        default_test_input_fields: type.default_test_input_fields || [],
         default_phases: type.default_phases,
         report_template: type.report_template || null,
       });
+      setNewField({ label: "", type: "text", required: true, placeholder: "" });
       setShowReportTemplate(!!type.report_template);
     } else {
       setEditingType(null);
@@ -104,11 +114,15 @@ export default function ProductTypesPage() {
         code: "",
         description: "",
         icon: "droplets",
+        has_sensor_config: false,
+        has_power_config: false,
         default_sensor_options: [1, 2, 3],
         default_power_options: ["24W DC", "230W AC"],
+        default_test_input_fields: [],
         default_phases: ["phase_1", "phase_2", "phase_3"],
         report_template: null,
       });
+      setNewField({ label: "", type: "text", required: true, placeholder: "" });
       setShowReportTemplate(false);
     }
     setShowDialog(true);
@@ -126,11 +140,14 @@ export default function ProductTypesPage() {
 
     setSubmitting(true);
     try {
+      const { has_sensor_config, has_power_config, ...payload } = formData;
+      if (!has_sensor_config) payload.default_sensor_options = null;
+      if (!has_power_config) payload.default_power_options = null;
       if (editingType) {
-        await axios.put(`${API}/product-types/${editingType.id}`, formData, { headers });
+        await axios.put(`${API}/product-types/${editingType.id}`, payload, { headers });
         toast.success("Product type updated");
       } else {
-        await axios.post(`${API}/product-types`, formData, { headers });
+        await axios.post(`${API}/product-types`, payload, { headers });
         toast.success("Product type created");
       }
       setShowDialog(false);
@@ -294,58 +311,185 @@ export default function ProductTypesPage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label>Default Sensor Options</Label>
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {formData.default_sensor_options.map((sensor) => (
-                    <Badge
-                      key={sensor}
-                      variant="secondary"
-                      className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
-                      onClick={() => removeSensorOption(sensor)}
-                    >
-                      {sensor} sensor{sensor > 1 ? 's' : ''} ×
-                    </Badge>
-                  ))}
+              {/* Sensor Config Toggle */}
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="space-y-0.5">
+                  <Label className="flex items-center gap-2">
+                    <Hash className="w-4 h-4 text-blue-500" />
+                    Sensor Count Config
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Enable if products require sensor count selection at test time
+                  </p>
                 </div>
-                <div className="flex gap-2">
-                  <Input
-                    type="number"
-                    min="1"
-                    placeholder="Add sensor count"
-                    value={newSensor}
-                    onChange={(e) => setNewSensor(e.target.value)}
-                    className="w-32"
-                  />
-                  <Button type="button" variant="outline" size="sm" onClick={addSensorOption}>
-                    Add
-                  </Button>
-                </div>
+                <Switch
+                  checked={formData.has_sensor_config}
+                  onCheckedChange={(checked) => setFormData({ ...formData, has_sensor_config: checked })}
+                />
               </div>
 
-              <div className="space-y-2">
-                <Label>Default Power Options</Label>
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {formData.default_power_options.map((power) => (
-                    <Badge
-                      key={power}
-                      variant="secondary"
-                      className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
-                      onClick={() => removePowerOption(power)}
-                    >
-                      {power} ×
-                    </Badge>
-                  ))}
+              {formData.has_sensor_config && (
+                <div className="space-y-2 pl-1">
+                  <Label>Default Sensor Options</Label>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {formData.default_sensor_options.map((sensor) => (
+                      <Badge
+                        key={sensor}
+                        variant="secondary"
+                        className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
+                        onClick={() => removeSensorOption(sensor)}
+                      >
+                        {sensor} sensor{sensor > 1 ? 's' : ''} ×
+                      </Badge>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      type="number"
+                      min="1"
+                      placeholder="Add sensor count"
+                      value={newSensor}
+                      onChange={(e) => setNewSensor(e.target.value)}
+                      className="w-32"
+                      onKeyDown={(e) => e.key === "Enter" && addSensorOption()}
+                    />
+                    <Button type="button" variant="outline" size="sm" onClick={addSensorOption}>Add</Button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Input
-                    placeholder="e.g., 48W DC"
-                    value={newPower}
-                    onChange={(e) => setNewPower(e.target.value)}
-                    className="flex-1"
-                  />
-                  <Button type="button" variant="outline" size="sm" onClick={addPowerOption}>
-                    Add
+              )}
+
+              {/* Power Config Toggle */}
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="space-y-0.5">
+                  <Label className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-amber-500" />
+                    Power Supply Config
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Enable if products require power supply selection at test time
+                  </p>
+                </div>
+                <Switch
+                  checked={formData.has_power_config}
+                  onCheckedChange={(checked) => setFormData({ ...formData, has_power_config: checked })}
+                />
+              </div>
+
+              {formData.has_power_config && (
+                <div className="space-y-2 pl-1">
+                  <Label>Default Power Options</Label>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {formData.default_power_options.map((power) => (
+                      <Badge
+                        key={power}
+                        variant="secondary"
+                        className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
+                        onClick={() => removePowerOption(power)}
+                      >
+                        {power} ×
+                      </Badge>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder="e.g., 48W DC"
+                      value={newPower}
+                      onChange={(e) => setNewPower(e.target.value)}
+                      className="flex-1"
+                      onKeyDown={(e) => e.key === "Enter" && addPowerOption()}
+                    />
+                    <Button type="button" variant="outline" size="sm" onClick={addPowerOption}>Add</Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Test Input Fields */}
+              <div className="space-y-3 border-t pt-4">
+                <Label className="flex items-center gap-2 text-sm font-semibold">
+                  <FileText className="w-4 h-4 text-purple-500" />
+                  Test Input Fields
+                  <span className="text-xs text-muted-foreground font-normal">
+                    (QC engineer fills these when starting a test)
+                  </span>
+                </Label>
+
+                {formData.default_test_input_fields.length > 0 && (
+                  <div className="space-y-2">
+                    {formData.default_test_input_fields.map((field, idx) => (
+                      <div key={idx} className="flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium truncate">{field.label}</p>
+                          <p className="text-xs text-muted-foreground font-mono">{field.key} · {field.type}{field.required ? " · required" : ""}</p>
+                        </div>
+                        <Button
+                          type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
+                          onClick={() => setFormData({
+                            ...formData,
+                            default_test_input_fields: formData.default_test_input_fields.filter((_, i) => i !== idx)
+                          })}
+                        >
+                          <X className="w-3 h-3" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Field Label</Label>
+                    <Input
+                      placeholder="e.g., Batch Number"
+                      value={newField.label}
+                      onChange={(e) => setNewField({ ...newField, label: e.target.value })}
+                      className="h-8 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Type</Label>
+                    <Select value={newField.type} onValueChange={(v) => setNewField({ ...newField, type: v })}>
+                      <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="text">Text</SelectItem>
+                        <SelectItem value="number">Number</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1 col-span-2">
+                    <Label className="text-xs">Placeholder (optional hint for QC engineer)</Label>
+                    <Input
+                      placeholder="e.g., Enter batch number from label"
+                      value={newField.placeholder}
+                      onChange={(e) => setNewField({ ...newField, placeholder: e.target.value })}
+                      className="h-8 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      checked={newField.required}
+                      onCheckedChange={(v) => setNewField({ ...newField, required: v })}
+                    />
+                    <Label className="text-xs">Required field</Label>
+                  </div>
+                  <Button
+                    type="button" variant="outline" size="sm"
+                    onClick={() => {
+                      if (!newField.label.trim()) return;
+                      const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+                      if (formData.default_test_input_fields.some(f => f.key === key)) {
+                        toast.error("A field with this label already exists");
+                        return;
+                      }
+                      setFormData({
+                        ...formData,
+                        default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }]
+                      });
+                      setNewField({ label: "", type: "text", required: true, placeholder: "" });
+                    }}
+                  >
+                    <Plus className="w-3 h-3 mr-1" /> Add Field
                   </Button>
                 </div>
               </div>
@@ -610,19 +754,27 @@ export default function ProductTypesPage() {
                   <div className="space-y-2">
                     <div>
                       <p className="text-xs font-medium text-muted-foreground mb-1">Sensors</p>
-                      <div className="flex flex-wrap gap-1">
-                        {type.default_sensor_options.map((s) => (
-                          <Badge key={s} variant="outline" className="text-xs font-mono">{s}</Badge>
-                        ))}
-                      </div>
+                      {type.default_sensor_options && type.default_sensor_options.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {type.default_sensor_options.map((s) => (
+                            <Badge key={s} variant="outline" className="text-xs font-mono">{s}</Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </div>
                     <div>
                       <p className="text-xs font-medium text-muted-foreground mb-1">Power Options</p>
-                      <div className="flex flex-wrap gap-1">
-                        {type.default_power_options.map((p) => (
-                          <Badge key={p} variant="outline" className="text-xs">{p}</Badge>
-                        ))}
-                      </div>
+                      {type.default_power_options && type.default_power_options.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {type.default_power_options.map((p) => (
+                            <Badge key={p} variant="outline" className="text-xs">{p}</Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
                     </div>
                   </div>
                 </CardContent>
