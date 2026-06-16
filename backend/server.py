@@ -2301,6 +2301,16 @@ async def get_test_session(test_id: str, user: dict = Depends(get_current_user))
         raise HTTPException(status_code=404, detail="Test session not found")
     return session
 
+@api_router.delete("/tests/{test_id}")
+async def delete_test_session(test_id: str, user: dict = Depends(get_current_user)):
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0, "status": 1})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+    if session.get("status") != "in_progress":
+        raise HTTPException(status_code=400, detail="Only in-progress tests can be deleted")
+    await db.test_sessions.delete_one({"id": test_id})
+    return {"message": "Test session deleted"}
+
 def _update_step_result(session: dict, step_id: str, status: str, captured_image_base64: str, ai_result: dict, notes: str):
     """Update a specific step result within a session's step_results array."""
     for i, sr in enumerate(session["step_results"]):

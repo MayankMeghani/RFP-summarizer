@@ -14,11 +14,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popove
 import { Calendar } from "../components/ui/calendar";
 import { formatDateIST, formatDateTimeIST } from "../utils/dateUtils";
 import { format } from "date-fns";
-import { 
-  FileText, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
+import {
+  FileText,
+  CheckCircle2,
+  XCircle,
+  Clock,
   Search,
   Download,
   Eye,
@@ -30,8 +30,19 @@ import {
   QrCode,
   Shield,
   Image as ImageIcon,
-  ClipboardList
+  ClipboardList,
+  Trash2
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
 
 export default function TestReportsPage() {
   const { user, token } = useAuth();
@@ -44,6 +55,8 @@ export default function TestReportsPage() {
   const [dateFrom, setDateFrom] = useState(null);
   const [dateTo, setDateTo] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [deleteConfirm, setDeleteConfirm] = useState(null); // test object to confirm delete
+  const [deletingId, setDeletingId] = useState(null);
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
@@ -71,6 +84,21 @@ export default function TestReportsPage() {
   useEffect(() => {
     fetchTests();
   }, [fetchTests]);
+
+  const handleDeleteTest = async () => {
+    if (!deleteConfirm) return;
+    setDeletingId(deleteConfirm.id);
+    try {
+      await axios.delete(`${API}/tests/${deleteConfirm.id}`, { headers });
+      toast.success("Test deleted");
+      setTests(prev => prev.filter(t => t.id !== deleteConfirm.id));
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Failed to delete test");
+    } finally {
+      setDeletingId(null);
+      setDeleteConfirm(null);
+    }
+  };
 
   const handleDownloadPdf = async (testId, includeImages = true) => {
     setDownloadingId(`${testId}-${includeImages}`);
@@ -435,6 +463,22 @@ export default function TestReportsPage() {
                           >
                             <Eye className="w-4 h-4" />
                           </Button>
+                          {test.status === "in_progress" && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setDeleteConfirm(test)}
+                              disabled={deletingId === test.id}
+                              title="Delete Test"
+                              className="text-red-500 hover:text-red-700 hover:bg-red-50"
+                            >
+                              {deletingId === test.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-4 h-4" />
+                              )}
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -445,6 +489,22 @@ export default function TestReportsPage() {
           )}
         </CardContent>
       </Card>
+    <AlertDialog open={!!deleteConfirm} onOpenChange={open => !open && setDeleteConfirm(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete Test?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This will permanently delete the in-progress test for serial <strong>{deleteConfirm?.serial_number}</strong>. This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={handleDeleteTest} className="bg-red-600 hover:bg-red-700">
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     </div>
   );
 }
