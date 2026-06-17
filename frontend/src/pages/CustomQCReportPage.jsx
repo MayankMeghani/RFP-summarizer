@@ -118,9 +118,12 @@ export default function CustomQCReportPage() {
 
   const mergeExtractedData = useCallback((extracted) => {
     if (!extracted) return;
-    const backendKeyToSection = { mechanical: "sectionA", electrical: "sectionB", technical: "sectionC", packing: "sectionD" };
     setSections((prev) => {
       const merged = JSON.parse(JSON.stringify(prev));
+      const backendKeyToSection = {};
+      Object.entries(merged).forEach(([k, s]) => {
+        if (s.backendKey) backendKeyToSection[s.backendKey] = k;
+      });
       Object.entries(extracted).forEach(([backendKey, indexMap]) => {
         const sectionKey = backendKeyToSection[backendKey];
         if (!sectionKey || !merged[sectionKey] || typeof indexMap !== "object") return;
