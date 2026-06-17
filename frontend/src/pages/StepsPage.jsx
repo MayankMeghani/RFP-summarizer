@@ -42,6 +42,7 @@ export default function StepsPage() {
     mandatory: false,
     expected_pattern: "",
     report_mapping: null,
+    conditional_expected_values: [],
   });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -113,6 +114,7 @@ export default function StepsPage() {
         mandatory: step.mandatory || false,
         expected_pattern: step.expected_pattern || "",
         report_mapping: step.report_mapping || null,
+        conditional_expected_values: step.conditional_expected_values || [],
       });
     } else {
       setEditingStep(null);
@@ -127,7 +129,8 @@ export default function StepsPage() {
         cv_task: "",
         reference_image_base64: null,
         expected_values: {},
-        pass_criteria: ""
+        pass_criteria: "",
+        conditional_expected_values: [],
       });
     }
     setShowDialog(true);
@@ -323,6 +326,7 @@ export default function StepsPage() {
         onImageUpload={handleImageUpload}
         onPhaseChange={handlePhaseChange}
         onSubmit={handleSubmit}
+        productInputFields={products.find(p => p.id === selectedProduct)?.test_input_fields || []}
       />
 
       {steps.length === 0 ? (

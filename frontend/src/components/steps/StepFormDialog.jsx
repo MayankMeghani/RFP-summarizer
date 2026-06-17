@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
-import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X } from "lucide-react";
+import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X, GitBranch } from "lucide-react";
 
 export const StepFormDialog = ({
   open,
@@ -23,10 +23,44 @@ export const StepFormDialog = ({
   submitting,
   onImageUpload,
   onPhaseChange,
-  onSubmit
+  onSubmit,
+  productInputFields = []
 }) => {
   const [newExpKey, setNewExpKey] = useState("");
   const [newExpVal, setNewExpVal] = useState("");
+
+  const [showRuleForm, setShowRuleForm] = useState(false);
+  const [newRule, setNewRule] = useState({ when_field: "", when_value: "", pass_criteria: "", expected_values: {} });
+  const [newRuleExpKey, setNewRuleExpKey] = useState("");
+  const [newRuleExpVal, setNewRuleExpVal] = useState("");
+
+  const addRuleExpectedValue = () => {
+    const key = newRuleExpKey.trim();
+    if (!key) return;
+    const parsed = newRuleExpVal === "true" ? true : newRuleExpVal === "false" ? false : isNaN(newRuleExpVal) || newRuleExpVal === "" ? newRuleExpVal : Number(newRuleExpVal);
+    setNewRule({ ...newRule, expected_values: { ...newRule.expected_values, [key]: parsed } });
+    setNewRuleExpKey("");
+    setNewRuleExpVal("");
+  };
+
+  const commitRule = () => {
+    if (!newRule.when_field.trim() || !newRule.when_value.trim()) return;
+    if (!newRule.pass_criteria.trim() && Object.keys(newRule.expected_values).length === 0) return;
+    const rules = [...(formData.conditional_expected_values || []), { ...newRule }];
+    setFormData({ ...formData, conditional_expected_values: rules });
+    setNewRule({ when_field: "", when_value: "", pass_criteria: "", expected_values: {} });
+    setNewRuleExpKey("");
+    setNewRuleExpVal("");
+    setShowRuleForm(false);
+  };
+
+  const canCommitRule = newRule.when_field.trim() && newRule.when_value.trim() &&
+    (newRule.pass_criteria.trim() || Object.keys(newRule.expected_values).length > 0);
+
+  const removeRule = (idx) => {
+    const rules = (formData.conditional_expected_values || []).filter((_, i) => i !== idx);
+    setFormData({ ...formData, conditional_expected_values: rules });
+  };
 
   const addExpectedValue = () => {
     const key = newExpKey.trim();
@@ -248,6 +282,128 @@ export const StepFormDialog = ({
               <p className="text-xs text-muted-foreground">
                 Use <code className="text-xs bg-muted px-1 rounded">true</code> / <code className="text-xs bg-muted px-1 rounded">false</code> for booleans, numbers for numeric checks, or text for string values.
               </p>
+            </div>
+
+            {/* Conditional Expected Values */}
+            <div className="space-y-2 border-t pt-3">
+              <Label className="flex items-center gap-2">
+                <GitBranch className="w-4 h-4 text-orange-500" />
+                Conditional Values
+                <span className="text-xs text-muted-foreground font-normal">(vary expected value by test input selection)</span>
+              </Label>
+
+              {(formData.conditional_expected_values || []).map((rule, idx) => (
+                <div key={idx} className="bg-muted/50 rounded-lg px-3 py-2 text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono">
+                      when <span className="text-blue-600 font-semibold">{rule.when_field}</span> = <span className="text-green-600 font-semibold">"{rule.when_value}"</span>
+                    </span>
+                    <button type="button" onClick={() => removeRule(idx)} className="hover:text-destructive">
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  {rule.pass_criteria && <p className="text-muted-foreground">→ {rule.pass_criteria}</p>}
+                  {rule.expected_values && Object.keys(rule.expected_values).length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {Object.entries(rule.expected_values).map(([k, v]) => (
+                        <Badge key={k} variant="outline" className="font-mono text-xs">{k}: {String(v)}</Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {showRuleForm ? (
+                <div className="border rounded-lg p-3 space-y-2 bg-background">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs">Field</Label>
+                      {productInputFields.length > 0 ? (
+                        <Select
+                          value={newRule.when_field}
+                          onValueChange={(v) => setNewRule({ ...newRule, when_field: v, when_value: "" })}
+                        >
+                          <SelectTrigger className="h-8 text-xs font-mono"><SelectValue placeholder="Select field…" /></SelectTrigger>
+                          <SelectContent>
+                            {productInputFields.map((f) => (
+                              <SelectItem key={f.key} value={f.key}>
+                                <span className="font-mono">{f.key}</span>
+                                <span className="text-muted-foreground ml-1">({f.label})</span>
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <p className="text-xs text-amber-600 col-span-2 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                          No test input fields on this product. Add a <strong>Select</strong>-type field in Products → Test Input Fields first.
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Selected Value</Label>
+                      {newRule.when_field && productInputFields.find(f => f.key === newRule.when_field)?.type === "select" ? (
+                        <Select
+                          value={newRule.when_value}
+                          onValueChange={(v) => setNewRule({ ...newRule, when_value: v })}
+                        >
+                          <SelectTrigger className="h-8 text-xs font-mono"><SelectValue placeholder="Select option…" /></SelectTrigger>
+                          <SelectContent>
+                            {(productInputFields.find(f => f.key === newRule.when_field)?.options || []).map((opt) => (
+                              <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : newRule.when_field ? (
+                        <Input
+                          placeholder="e.g. 130"
+                          value={newRule.when_value}
+                          onChange={(e) => setNewRule({ ...newRule, when_value: e.target.value })}
+                          className="h-8 text-xs font-mono"
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Pass Criteria for this condition</Label>
+                    <Input
+                      placeholder="e.g. Ammeter reads 0.4A ±15% for 130°C"
+                      value={newRule.pass_criteria}
+                      onChange={(e) => setNewRule({ ...newRule, pass_criteria: e.target.value })}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Expected Values for this condition</Label>
+                    {Object.keys(newRule.expected_values).length > 0 && (
+                      <div className="flex flex-wrap gap-1 mb-1">
+                        {Object.entries(newRule.expected_values).map(([k, v]) => (
+                          <Badge key={k} variant="secondary" className="font-mono text-xs gap-1">
+                            {k}: {String(v)}
+                            <button type="button" onClick={() => {
+                              const next = { ...newRule.expected_values };
+                              delete next[k];
+                              setNewRule({ ...newRule, expected_values: next });
+                            }}><X className="w-3 h-3" /></button>
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-1">
+                      <Input placeholder="key (e.g. ampere)" value={newRuleExpKey} onChange={(e) => setNewRuleExpKey(e.target.value)} className="font-mono text-xs h-8" onKeyDown={(e) => e.key === "Enter" && addRuleExpectedValue()} />
+                      <Input placeholder="value (e.g. 0.4)" value={newRuleExpVal} onChange={(e) => setNewRuleExpVal(e.target.value)} className="font-mono text-xs h-8" onKeyDown={(e) => e.key === "Enter" && addRuleExpectedValue()} />
+                      <Button type="button" size="sm" variant="outline" onClick={addRuleExpectedValue} className="h-8 px-2"><Plus className="w-3 h-3" /></Button>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button type="button" size="sm" onClick={commitRule} disabled={!canCommitRule}>Add Rule</Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => { setShowRuleForm(false); setNewRule({ when_field: "", when_value: "", pass_criteria: "", expected_values: {} }); }}>Cancel</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowRuleForm(true)}>
+                  <Plus className="w-3 h-3 mr-1" /> Add Conditional Rule
+                </Button>
+              )}
             </div>
 
             <div className="flex items-center justify-between rounded-lg border p-3">

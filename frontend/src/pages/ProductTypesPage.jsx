@@ -67,7 +67,8 @@ export default function ProductTypesPage() {
     report_template: null,
   });
   const [showReportTemplate, setShowReportTemplate] = useState(false);
-  const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "" });
+  const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
+  const [newFieldOption, setNewFieldOption] = useState("");
 
   const [newSensor, setNewSensor] = useState("");
   const [newPower, setNewPower] = useState("");
@@ -105,7 +106,8 @@ export default function ProductTypesPage() {
         default_phases: type.default_phases,
         report_template: type.report_template || null,
       });
-      setNewField({ label: "", type: "text", required: true, placeholder: "" });
+      setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+      setNewFieldOption("");
       setShowReportTemplate(!!type.report_template);
     } else {
       setEditingType(null);
@@ -122,7 +124,8 @@ export default function ProductTypesPage() {
         default_phases: ["phase_1", "phase_2", "phase_3"],
         report_template: null,
       });
-      setNewField({ label: "", type: "text", required: true, placeholder: "" });
+      setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+      setNewFieldOption("");
       setShowReportTemplate(false);
     }
     setShowDialog(true);
@@ -419,7 +422,7 @@ export default function ProductTypesPage() {
                       <div key={idx} className="flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium truncate">{field.label}</p>
-                          <p className="text-xs text-muted-foreground font-mono">{field.key} · {field.type}{field.required ? " · required" : ""}</p>
+                          <p className="text-xs text-muted-foreground font-mono">{field.key} · {field.type}{field.type === "select" && field.options?.length ? ` (${field.options.length} options)` : ""}{field.required ? " · required" : ""}</p>
                         </div>
                         <Button
                           type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
@@ -447,23 +450,68 @@ export default function ProductTypesPage() {
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Type</Label>
-                    <Select value={newField.type} onValueChange={(v) => setNewField({ ...newField, type: v })}>
+                    <Select value={newField.type} onValueChange={(v) => setNewField({ ...newField, type: v, options: [] })}>
                       <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="text">Text</SelectItem>
                         <SelectItem value="number">Number</SelectItem>
+                        <SelectItem value="select">Select (predefined options)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1 col-span-2">
-                    <Label className="text-xs">Placeholder (optional hint for QC engineer)</Label>
-                    <Input
-                      placeholder="e.g., Enter batch number from label"
-                      value={newField.placeholder}
-                      onChange={(e) => setNewField({ ...newField, placeholder: e.target.value })}
-                      className="h-8 text-sm"
-                    />
-                  </div>
+                  {newField.type !== "select" && (
+                    <div className="space-y-1 col-span-2">
+                      <Label className="text-xs">Placeholder (optional hint for QC engineer)</Label>
+                      <Input
+                        placeholder="e.g., Enter batch number from label"
+                        value={newField.placeholder}
+                        onChange={(e) => setNewField({ ...newField, placeholder: e.target.value })}
+                        className="h-8 text-sm"
+                      />
+                    </div>
+                  )}
+                  {newField.type === "select" && (
+                    <div className="space-y-1 col-span-2">
+                      <Label className="text-xs">Predefined Options</Label>
+                      {newField.options.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mb-1">
+                          {newField.options.map((opt) => (
+                            <Badge
+                              key={opt}
+                              variant="secondary"
+                              className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground text-xs"
+                              onClick={() => setNewField({ ...newField, options: newField.options.filter(o => o !== opt) })}
+                            >
+                              {opt} ×
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <Input
+                          placeholder="e.g., Option A"
+                          value={newFieldOption}
+                          onChange={(e) => setNewFieldOption(e.target.value)}
+                          className="h-8 text-sm flex-1"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newFieldOption.trim() && !newField.options.includes(newFieldOption.trim())) {
+                              setNewField({ ...newField, options: [...newField.options, newFieldOption.trim()] });
+                              setNewFieldOption("");
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button" variant="outline" size="sm"
+                          onClick={() => {
+                            if (newFieldOption.trim() && !newField.options.includes(newFieldOption.trim())) {
+                              setNewField({ ...newField, options: [...newField.options, newFieldOption.trim()] });
+                              setNewFieldOption("");
+                            }
+                          }}
+                        >Add</Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -477,6 +525,10 @@ export default function ProductTypesPage() {
                     type="button" variant="outline" size="sm"
                     onClick={() => {
                       if (!newField.label.trim()) return;
+                      if (newField.type === "select" && newField.options.length < 2) {
+                        toast.error("Select fields need at least 2 options");
+                        return;
+                      }
                       const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
                       if (formData.default_test_input_fields.some(f => f.key === key)) {
                         toast.error("A field with this label already exists");
@@ -486,7 +538,8 @@ export default function ProductTypesPage() {
                         ...formData,
                         default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }]
                       });
-                      setNewField({ label: "", type: "text", required: true, placeholder: "" });
+                      setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+                      setNewFieldOption("");
                     }}
                   >
                     <Plus className="w-3 h-3 mr-1" /> Add Field

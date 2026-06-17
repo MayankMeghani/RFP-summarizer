@@ -299,9 +299,10 @@ class StepReferenceImage(BaseModel):
 class TestInputField(BaseModel):
     key: str            # machine key used in custom_values dict
     label: str          # display label shown to QC engineer
-    type: str = "text"  # "text" or "number"
+    type: str = "text"  # "text", "number", or "select"
     required: bool = True
     placeholder: Optional[str] = None
+    options: Optional[List[str]] = None  # predefined choices for "select" type
 
 class ProductTypeCreate(BaseModel):
     name: str
@@ -366,6 +367,8 @@ class VerificationStepCreate(BaseModel):
     mandatory: bool = False  # If True, this step MUST pass for the test to complete
     expected_pattern: Optional[str] = None  # Regex pattern the OCR'd value should match (readable + on-pattern)
     report_mapping: Optional[Dict[str, Any]] = None
+    # Each rule: {"when_field": "temperature", "when_value": "130", "expected_values": {...}, "pass_criteria": "..."}
+    conditional_expected_values: Optional[List[Dict[str, Any]]] = None
 
 class VerificationStepResponse(BaseModel):
     id: str
@@ -385,6 +388,7 @@ class VerificationStepResponse(BaseModel):
     mandatory: bool = False
     expected_pattern: Optional[str] = None
     report_mapping: Optional[Dict[str, Any]] = None
+    conditional_expected_values: Optional[List[Dict[str, Any]]] = None
     created_at: str
 
 class ParameterCreate(BaseModel):
@@ -2470,8 +2474,26 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
             if tolerance_config:
                 step_with_context["_tolerance_config"] = tolerance_config
 
+            # Resolve conditional expected values based on what the QC engineer selected
+            resolved_expected_values = step.get("expected_values")
+            conditional_rules = step.get("conditional_expected_values") or []
+            custom_values_ctx = session_ctx.get("custom_values") if session_ctx else None
+            if conditional_rules and custom_values_ctx:
+                for rule in conditional_rules:
+                    when_field = rule.get("when_field", "")
+                    when_value = str(rule.get("when_value", ""))
+                    actual = str(custom_values_ctx.get(when_field, ""))
+                    if actual == when_value:
+                        if rule.get("expected_values"):
+                            resolved_expected_values = rule["expected_values"]
+                            step_with_context["expected_values"] = rule["expected_values"]
+                        if rule.get("pass_criteria"):
+                            step_with_context["pass_criteria"] = rule["pass_criteria"]
+                        logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
+                        break
+
             ai_result = await analyze_image_with_ai(
-                image_base64, step_with_context, step.get("expected_values"), reference_images, product_type_name
+                image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
             )
             ai_elapsed = _time.time() - ai_start
 

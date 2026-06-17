@@ -68,6 +68,14 @@ export default function TesterDashboard() {
       toast.error("Please select a product");
       return;
     }
+    if (selectedProduct?.sensor_options?.length > 0 && !newTest.sensor_count) {
+      toast.error("Please select number of sensors");
+      return;
+    }
+    if (selectedProduct?.power_options?.length > 0 && !newTest.power_supply) {
+      toast.error("Please select power supply");
+      return;
+    }
     const requiredFields = (selectedProduct?.test_input_fields || []).filter(f => f.required);
     for (const field of requiredFields) {
       if (!newTest.custom_values[field.key] && newTest.custom_values[field.key] !== 0) {
@@ -170,7 +178,7 @@ export default function TesterDashboard() {
 
               {selectedProduct && selectedProduct.sensor_options && selectedProduct.sensor_options.length > 0 && (
                 <div className="space-y-2">
-                  <Label>Number of Sensors</Label>
+                  <Label>Number of Sensors <span className="text-destructive text-xs">*</span></Label>
                   <div className="flex gap-2">
                     {selectedProduct.sensor_options.map((count) => (
                       <Button
@@ -191,7 +199,7 @@ export default function TesterDashboard() {
 
               {selectedProduct && selectedProduct.power_options && selectedProduct.power_options.length > 0 && (
                 <div className="space-y-2">
-                  <Label>Power Supply</Label>
+                  <Label>Power Supply <span className="text-destructive text-xs">*</span></Label>
                   <div className="flex gap-2">
                     {selectedProduct.power_options.map((power) => (
                       <Button
@@ -219,20 +227,40 @@ export default function TesterDashboard() {
                         {field.label}
                         {field.required && <span className="text-destructive text-xs">*</span>}
                       </Label>
-                      <Input
-                        id={`custom-${field.key}`}
-                        type={field.type === "number" ? "number" : "text"}
-                        placeholder={field.placeholder || ""}
-                        className={field.type === "number" ? "font-mono" : ""}
-                        value={newTest.custom_values[field.key] || ""}
-                        onChange={(e) => setNewTest({
-                          ...newTest,
-                          custom_values: {
-                            ...newTest.custom_values,
-                            [field.key]: field.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value
-                          }
-                        })}
-                      />
+                      {field.type === "select" && field.options?.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {field.options.map((opt) => (
+                            <Button
+                              key={opt}
+                              type="button"
+                              variant={newTest.custom_values[field.key] === opt ? "default" : "outline"}
+                              size="sm"
+                              className="flex-1"
+                              onClick={() => setNewTest({
+                                ...newTest,
+                                custom_values: { ...newTest.custom_values, [field.key]: opt }
+                              })}
+                            >
+                              {opt}
+                            </Button>
+                          ))}
+                        </div>
+                      ) : (
+                        <Input
+                          id={`custom-${field.key}`}
+                          type={field.type === "number" ? "number" : "text"}
+                          placeholder={field.placeholder || ""}
+                          className={field.type === "number" ? "font-mono" : ""}
+                          value={newTest.custom_values[field.key] || ""}
+                          onChange={(e) => setNewTest({
+                            ...newTest,
+                            custom_values: {
+                              ...newTest.custom_values,
+                              [field.key]: field.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value
+                            }
+                          })}
+                        />
+                      )}
                     </div>
                   ))}
                 </div>
