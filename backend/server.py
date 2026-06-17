@@ -346,6 +346,7 @@ class ProductResponse(BaseModel):
     product_type_id: str
     product_type: str
     product_type_name: Optional[str] = None
+    product_type_icon: Optional[str] = "droplets"
     sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
@@ -726,6 +727,15 @@ PASS CRITERIA: {step_info.get('pass_criteria', 'Visual inspection pass')}
 """
     if expected_values:
         prompt += f"\nEXPECTED VALUES: {expected_values}"
+
+    if step_info.get("_serial_number"):
+        prompt += f"\n\nUNIT SERIAL NUMBER: {step_info['_serial_number']}"
+        prompt += (
+            "\nIf this step involves reading a serial number, tag plate, or label from the image, "
+            "verify that the value visible in the image matches this serial number. "
+            "FAIL if the serial number is visible but does not match. "
+            "PASS if it matches or if serial number is not the focus of this step."
+        )
 
     if step_info.get("_channel_info"):
         prompt += f"\n\nCHANNEL CONFIGURATION: {step_info['_channel_info']}"
@@ -2024,12 +2034,13 @@ async def get_products(product_type_id: Optional[str] = None, user: dict = Depen
         query["product_type_id"] = product_type_id
     products = await db.products.find(query, {"_id": 0}).to_list(100)
     
-    # Enrich with product type name
+    # Enrich with product type name and icon
     for prod in products:
-        if "product_type_name" not in prod:
+        if "product_type_name" not in prod or "product_type_icon" not in prod:
             pt = await db.product_types.find_one({"id": prod.get("product_type_id")}, {"_id": 0})
             prod["product_type_name"] = pt["name"] if pt else prod.get("product_type", "Unknown")
-    
+            prod["product_type_icon"] = pt["icon"] if pt else "droplets"
+
     return [ProductResponse(**p) for p in products]
 
 @api_router.get("/products/{product_id}", response_model=ProductResponse)
@@ -2211,7 +2222,10 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
     steps = await db.verification_steps.find(
         {"product_id": session.product_id}, {"_id": 0}
     ).sort("step_number", 1).to_list(100)
-    
+
+    if not steps:
+        raise HTTPException(status_code=400, detail="Cannot start a test session: this product has no verification steps configured.")
+
     # Initialize step results
     step_results = []
     for step in steps:

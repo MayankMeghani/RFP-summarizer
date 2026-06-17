@@ -401,7 +401,7 @@ export default function CustomQCReportPage() {
               {section.rows.map((row, idx) => (
                 <TableRow key={`${sectionKey}-${idx}`}>
                   <TableCell className="font-medium">{row.sr}</TableCell>
-                  <TableCell>{row.particulars}</TableCell>
+                  <TableCell>{row.particulars || <span className="text-muted-foreground">—</span>}</TableCell>
                   <TableCell>
                     {["symbol", "packing", "touchup", "inclusion"].includes(row.observationType) ? (
                       <Select

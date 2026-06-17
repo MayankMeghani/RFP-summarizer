@@ -10,18 +10,34 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
-import { 
-  Play, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
+import {
+  Play,
+  CheckCircle2,
+  XCircle,
+  Clock,
   FileText,
   ArrowRight,
   Plus,
   Droplets,
   Zap,
-  Hash
+  Hash,
+  Flame,
+  Gauge,
+  Thermometer,
+  Wind,
+  Layers
 } from "lucide-react";
+
+const PRODUCT_TYPE_ICONS = {
+  droplets: Droplets,
+  flame: Flame,
+  gauge: Gauge,
+  thermometer: Thermometer,
+  zap: Zap,
+  wind: Wind,
+};
+
+const getProductIcon = (iconName) => PRODUCT_TYPE_ICONS[iconName] || Layers;
 
 export default function TesterDashboard() {
   const { user, token } = useAuth();
@@ -68,6 +84,10 @@ export default function TesterDashboard() {
       toast.error("Please select a product");
       return;
     }
+    if (!newTest.serial_number?.trim()) {
+      toast.error("Serial number is required");
+      return;
+    }
     if (selectedProduct?.sensor_options?.length > 0 && !newTest.sensor_count) {
       toast.error("Please select number of sensors");
       return;
@@ -91,7 +111,7 @@ export default function TesterDashboard() {
       setShowNewTest(false);
       navigate(`/tester/verify/${response.data.id}`);
     } catch (error) {
-      toast.error("Failed to create test session");
+      toast.error(error.response?.data?.detail || "Failed to create test session");
     } finally {
       setCreating(false);
     }
@@ -164,14 +184,17 @@ export default function TesterDashboard() {
                     <SelectValue placeholder="Select product" />
                   </SelectTrigger>
                   <SelectContent>
-                    {products.map((product) => (
-                      <SelectItem key={product.id} value={product.id}>
-                        <div className="flex items-center gap-2">
-                          <Droplets className="w-4 h-4 text-blue-500" />
-                          {product.name}
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {products.map((product) => {
+                      const Icon = getProductIcon(product.product_type_icon);
+                      return (
+                        <SelectItem key={product.id} value={product.id}>
+                          <div className="flex items-center gap-2">
+                            <Icon className="w-4 h-4 text-blue-500" />
+                            {product.name}
+                          </div>
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
               </div>
@@ -267,7 +290,7 @@ export default function TesterDashboard() {
               )}
 
               <div className="space-y-2">
-                <Label htmlFor="serial">Serial Number (Optional)</Label>
+                <Label htmlFor="serial">Serial Number <span className="text-destructive text-xs">*</span></Label>
                 <Input
                   id="serial"
                   placeholder="Enter device serial number"

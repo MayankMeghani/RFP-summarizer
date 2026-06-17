@@ -141,6 +141,17 @@ export default function ProductTypesPage() {
       return;
     }
 
+    if (formData.report_template) {
+      for (const section of formData.report_template.sections || []) {
+        for (const row of section.rows || []) {
+          if (!row.particulars?.trim()) {
+            toast.error(`Section "${section.title}" has a row with an empty check item name`);
+            return;
+          }
+        }
+      }
+    }
+
     setSubmitting(true);
     try {
       const { has_sensor_config, has_power_config, ...payload } = formData;

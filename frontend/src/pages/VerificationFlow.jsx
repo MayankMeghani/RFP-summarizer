@@ -405,11 +405,30 @@ export default function VerificationFlow() {
     );
   }
 
-  const currentStepResult = test.step_results[activeStep];
-  const currentStep = steps.find(s => s.id === currentStepResult?.step_id);
+  const currentStepResult = test.step_results[activeStep] ?? null;
+  const currentStep = steps.find(s => s.id === currentStepResult?.step_id) ?? null;
   const completedCount = test.step_results.filter(sr => ["pass", "fail", "warning", "skipped"].includes(sr.status)).length;
   const passedCount = test.step_results.filter(sr => sr.status === "pass" || sr.status === "skipped").length;
-  const progress = (completedCount / test.total_steps) * 100;
+  const progress = test.total_steps > 0 ? (completedCount / test.total_steps) * 100 : 0;
+
+  if (test.step_results.length === 0) {
+    return (
+      <div className="space-y-6">
+        <VerificationHeader
+          test={test}
+          completedCount={0}
+          downloadingPdf={downloadingPdf}
+          onBack={() => navigate(-1)}
+          onDownloadPdf={handleDownloadPdf}
+          onCompleteTest={handleCompleteTest}
+        />
+        <div className="text-center py-16 text-muted-foreground">
+          <p className="text-lg font-medium">No verification steps configured</p>
+          <p className="text-sm mt-1">Add steps to this product before starting a test session.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6" data-testid="verification-flow">
