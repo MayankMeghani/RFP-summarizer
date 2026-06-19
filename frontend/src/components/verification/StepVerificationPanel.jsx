@@ -25,7 +25,9 @@ import {
   SkipForward,
   History,
   UserCheck,
-  RefreshCw
+  RefreshCw,
+  WifiOff,
+  Gauge,
 } from "lucide-react";
 
 const STEP_STATUS_BORDER = {
@@ -142,39 +144,84 @@ export const StepVerificationPanel = ({
         <CardContent className="space-y-6">
           {/* Current Status */}
           {currentStepResult?.status !== "pending" && (
-            <div className={`p-4 rounded-lg border ${
-              STEP_STATUS_BORDER[currentStepResult.status] || "bg-amber-500/10 border-amber-500/20"
-            }`}>
-              <div className="flex items-center gap-2 mb-2">
-                {getStatusIcon(currentStepResult.status)}
-                <span className="font-semibold capitalize">{currentStepResult.status}</span>
-                {currentStepResult.ai_analysis?.confidence != null && (
-                  <Badge variant="outline" className="ml-auto font-mono">
-                    {currentStepResult.ai_analysis.confidence}% confidence
-                  </Badge>
-                )}
-              </div>
-              {currentStepResult.ai_analysis?.summary && (
-                <p className="text-sm">{currentStepResult.ai_analysis.summary}</p>
-              )}
-              {currentStepResult.ai_analysis?.issues?.length > 0 && (
-                <div className="mt-2">
-                  <p className="text-xs font-medium mb-1">Issues:</p>
-                  <ul className="text-xs list-disc list-inside">
-                    {currentStepResult.ai_analysis.issues.map((issue, i) => (
-                      <li key={`issue-${i}`}>{issue}</li>
-                    ))}
-                  </ul>
+            <>
+              {/* AI error banner — quota exceeded or other AI failure */}
+              {currentStepResult.ai_analysis?.error_type && (
+                <div className="p-4 rounded-lg border bg-orange-50 border-orange-300 dark:bg-orange-950/30 dark:border-orange-700">
+                  <div className="flex items-start gap-3">
+                    {currentStepResult.ai_analysis?.error_type === "quota_exceeded"
+                      ? <Gauge className="w-5 h-5 text-orange-500 mt-0.5 shrink-0" />
+                      : <WifiOff className="w-5 h-5 text-orange-500 mt-0.5 shrink-0" />
+                    }
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-orange-700 dark:text-orange-400">
+                        {currentStepResult.ai_analysis?.error_type === "quota_exceeded"
+                          ? "AI Quota Exceeded"
+                          : "AI Analysis Failed"
+                        }
+                      </p>
+                      <p className="text-sm text-orange-600 dark:text-orange-300 mt-0.5">
+                        {currentStepResult.ai_analysis?.summary || "An error occurred during AI analysis."}
+                      </p>
+                      <div className="flex gap-2 mt-3 flex-wrap">
+                        {currentStepResult.captured_image_base64 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="border-orange-400 text-orange-700 hover:bg-orange-100 dark:text-orange-300 dark:border-orange-600 dark:hover:bg-orange-950"
+                            onClick={onReAnalyze}
+                            disabled={verifying}
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
+                            Re-verify with same photo
+                          </Button>
+                        )}
+                        <p className="text-xs text-orange-500 dark:text-orange-400 self-center">
+                          or retake the photo below, or use Manual Accept / Reject.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
-              {manualOverride && (
-                <div className="mt-3 pt-3 border-t">
-                  <p className="text-xs text-muted-foreground">
-                    <strong>{manualOverride.action === "skip" ? "Skipped" : `Manually ${manualOverride.action}ed`}</strong> by {manualOverride.overridden_by}: {manualOverride.comments}
-                  </p>
+
+              {/* Normal pass/fail/warning/analyzing result */}
+              {!currentStepResult.ai_analysis?.error_type && (
+                <div className={`p-4 rounded-lg border ${
+                  STEP_STATUS_BORDER[currentStepResult.status] || "bg-amber-500/10 border-amber-500/20"
+                }`}>
+                  <div className="flex items-center gap-2 mb-2">
+                    {getStatusIcon(currentStepResult.status)}
+                    <span className="font-semibold capitalize">{currentStepResult.status}</span>
+                    {currentStepResult.ai_analysis?.confidence != null && (
+                      <Badge variant="outline" className="ml-auto font-mono">
+                        {currentStepResult.ai_analysis.confidence}% confidence
+                      </Badge>
+                    )}
+                  </div>
+                  {currentStepResult.ai_analysis?.summary && (
+                    <p className="text-sm">{currentStepResult.ai_analysis.summary}</p>
+                  )}
+                  {currentStepResult.ai_analysis?.issues?.length > 0 && (
+                    <div className="mt-2">
+                      <p className="text-xs font-medium mb-1">Issues:</p>
+                      <ul className="text-xs list-disc list-inside">
+                        {currentStepResult.ai_analysis.issues.map((issue, i) => (
+                          <li key={`issue-${i}`}>{issue}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {manualOverride && (
+                    <div className="mt-3 pt-3 border-t">
+                      <p className="text-xs text-muted-foreground">
+                        <strong>{manualOverride.action === "skip" ? "Skipped" : `Manually ${manualOverride.action}ed`}</strong> by {manualOverride.overridden_by}: {manualOverride.comments}
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+            </>
           )}
 
           {/* Manual Override / Skip Buttons — show when step has a result */}

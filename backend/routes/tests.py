@@ -1,0 +1,758 @@
+import uuid
+import re
+import logging
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+
+from db import db
+from config import GEMINI_MODEL
+from models import (
+    TestSessionCreate, StepResultCreate, ManualOverride, StepSkip,
+    OCRCorrection, ReAnalyzeRequest, MAX_IMAGE_SIZE_BYTES,
+)
+from services.auth import get_current_user, require_admin, log_operation
+from services.ai import analyze_image_with_ai
+from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+# ==================== TEST SESSION ENDPOINTS ====================
+
+@router.post("/tests", response_model=dict)
+async def create_test_session(session: TestSessionCreate, user: dict = Depends(get_current_user)):
+    # Get product
+    product = await db.products.find_one({"id": session.product_id}, {"_id": 0})
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    # Get verification steps for product
+    steps = await db.verification_steps.find(
+        {"product_id": session.product_id}, {"_id": 0}
+    ).sort("step_number", 1).to_list(100)
+
+    if not steps:
+        raise HTTPException(status_code=400, detail="Cannot start a test session: this product has no verification steps configured.")
+
+    # Guard: for products with a QC report template, all required session_field values must be present
+    product_type = await db.product_types.find_one({"id": product.get("product_type_id", "")}, {"_id": 0}) if product.get("product_type_id") else None
+    if product_type:
+        template = product_type.get("report_template")
+        if template and template.get("sections"):
+            custom_vals = session.custom_values or {}
+            missing_fields = []
+            for pt_section in template["sections"]:
+                for row in pt_section.get("rows", []):
+                    if row.get("source") == "session_field" and row.get("required"):
+                        field_key = row.get("session_field") or re.sub(r'[^a-z0-9]+', '_', row.get("label", "").lower()).strip('_')
+                        val = custom_vals.get(field_key) or getattr(session, field_key, None)
+                        if not val and val != 0:
+                            missing_fields.append(row.get("label", field_key))
+            if missing_fields:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot start test: required fields not provided: {', '.join(missing_fields)}"
+                )
+
+    # Initialize step results
+    step_results = []
+    for step in steps:
+        step_results.append({
+            "step_id": step["id"],
+            "step_number": step["step_number"],
+            "step_name": step["name"],
+            "status": "pending",
+            "captured_image_base64": None,
+            "ai_analysis": None,
+            "ocr_text": None,
+            "ocr_corrected": None,
+            "notes": None,
+            "verified_at": None,
+            "retry_count": 0,
+            "retry_history": [],
+            "manual_override": None,
+            "skipped": False,
+            "skip_reason": None
+        })
+    
+    session_doc = {
+        "id": str(uuid.uuid4()),
+        "product_id": session.product_id,
+        "product_name": product["name"],
+        "sensor_count": session.sensor_count,
+        "power_supply": session.power_supply,
+        "serial_number": session.serial_number,
+        "custom_values": session.custom_values or {},
+        "status": "in_progress",
+        "current_step": 1,
+        "total_steps": len(steps),
+        "step_results": step_results,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": None,
+        "tester_id": user["id"],
+        "tester_name": user["name"]
+    }
+    await db.test_sessions.insert_one(session_doc)
+    # Return without _id field
+    session_doc.pop("_id", None)
+    return session_doc
+
+@router.get("/tests", response_model=List[dict])
+async def get_test_sessions(
+    status: Optional[str] = None,
+    date_filter: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    page: int = 1,
+    limit: int = 50,
+    user: dict = Depends(get_current_user)
+):
+    query = {}
+    if status:
+        query["status"] = status
+    
+    # Date filtering
+    if date_filter:
+        now = datetime.now(timezone.utc)
+        if date_filter == "today":
+            start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            query["started_at"] = {"$gte": start_of_day.isoformat()}
+        elif date_filter == "last_week":
+            week_ago = now - timedelta(days=7)
+            query["started_at"] = {"$gte": week_ago.isoformat()}
+        elif date_filter == "this_month":
+            start_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            query["started_at"] = {"$gte": start_of_month.isoformat()}
+    elif date_from or date_to:
+        date_query = {}
+        if date_from:
+            date_query["$gte"] = date_from
+        if date_to:
+            date_query["$lte"] = date_to
+        if date_query:
+            query["started_at"] = date_query
+    
+    # Role-based access: quality_engineer/tester see only their tests, admin/superadmin see all
+    if user["role"] not in ["admin", "superadmin"]:
+        query["tester_id"] = user["id"]
+    
+    skip = (max(1, page) - 1) * min(limit, 200)
+    projection = {"_id": 0, "step_results.captured_image_base64": 0, "step_results.ai_analysis": 0, "step_results.retry_history": 0}
+    sessions = await db.test_sessions.find(query, projection).sort("started_at", -1).skip(skip).to_list(min(limit, 200))
+    return sessions
+
+@router.get("/tests/{test_id}", response_model=dict)
+async def get_test_session(test_id: str, user: dict = Depends(get_current_user)):
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+    return session
+
+@router.delete("/tests/{test_id}")
+async def delete_test_session(test_id: str, user: dict = Depends(get_current_user)):
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0, "status": 1})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+    if session.get("status") != "in_progress":
+        raise HTTPException(status_code=400, detail="Only in-progress tests can be deleted")
+    await db.test_sessions.delete_one({"id": test_id})
+    return {"message": "Test session deleted"}
+
+def _update_step_result(session: dict, step_id: str, status: str, captured_image_base64: str, ai_result: dict, notes: str):
+    """Update a specific step result within a session's step_results array."""
+    for i, sr in enumerate(session["step_results"]):
+        if sr["step_id"] == step_id:
+            session["step_results"][i] = {
+                **sr,
+                "status": status,
+                "captured_image_base64": captured_image_base64,
+                "ai_analysis": ai_result,
+                "notes": notes,
+                "verified_at": datetime.now(timezone.utc).isoformat()
+            }
+            break
+
+
+def _calculate_session_progress(session: dict, current_step_number: int):
+    """Calculate updated session status and current step pointer."""
+    current = session["current_step"]
+    if current_step_number == current and current < session["total_steps"]:
+        current += 1
+
+    completed = sum(1 for sr in session["step_results"] if sr["status"] in ("pass", "fail", "warning", "skipped"))
+    passed = sum(1 for sr in session["step_results"] if sr["status"] in ("pass", "skipped"))
+
+    final_status = session["status"]
+    completed_at = session["completed_at"]
+
+    if completed == session["total_steps"]:
+        final_status = "passed" if passed == session["total_steps"] else "failed"
+        completed_at = datetime.now(timezone.utc).isoformat()
+
+    return current, final_status, completed_at
+
+
+@router.post("/tests/{test_id}/verify-step")
+async def verify_step(
+    test_id: str,
+    step_result: StepResultCreate,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(get_current_user)
+):
+    # Validate image size
+    image_size = len(step_result.captured_image_base64) * 3 // 4
+    if image_size > MAX_IMAGE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail=f"Image too large ({image_size // 1024 // 1024}MB). Maximum is 5MB.")
+
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+
+    step = await db.verification_steps.find_one({"id": step_result.step_id}, {"_id": 0})
+    if not step:
+        raise HTTPException(status_code=404, detail="Step not found")
+    
+    # Save previous attempt to retry_history if this is a re-verification
+    for i, sr in enumerate(session["step_results"]):
+        if sr["step_id"] == step_result.step_id and sr["status"] not in ("pending", "analyzing"):
+            prev_attempt = {
+                "attempt": sr.get("retry_count", 0),
+                "status": sr["status"],
+                "ai_analysis": sr.get("ai_analysis"),
+                "notes": sr.get("notes"),
+                "verified_at": sr.get("verified_at"),
+                "manual_override": sr.get("manual_override"),
+            }
+            history = sr.get("retry_history", [])
+            history.append(prev_attempt)
+            session["step_results"][i]["retry_history"] = history
+            session["step_results"][i]["retry_count"] = sr.get("retry_count", 0) + 1
+            break
+
+    # Upload captured image to S3 (keep base64 as fallback)
+    s3_url = upload_base64_to_s3(
+        step_result.captured_image_base64,
+        f"captures/{test_id}/{step_result.step_id}.jpg"
+    )
+
+    _update_step_result(session, step_result.step_id, "analyzing", step_result.captured_image_base64, {"status": "analyzing", "message": "AI analysis in progress..."}, step_result.notes)
+    for sr in session["step_results"]:
+        if sr["step_id"] == step_result.step_id:
+            sr["manual_override"] = None
+            if s3_url:
+                sr["captured_image_url"] = s3_url
+            break
+
+    current_step, _, _ = _calculate_session_progress(session, step["step_number"])
+
+    await db.test_sessions.update_one(
+        {"id": test_id},
+        {"$set": {
+            "step_results": session["step_results"],
+            "current_step": current_step,
+        }}
+    )
+    
+    # Fetch product tolerance config and product type name for AI context
+    product = await db.products.find_one({"id": session["product_id"]}, {"_id": 0, "tolerance_config": 1, "name": 1, "product_type_name": 1})
+    tolerance_config = (product or {}).get("tolerance_config")
+    product_type_name = (product or {}).get("product_type_name") or "Industrial"
+
+    # Run AI analysis in the background
+    background_tasks.add_task(
+        _run_ai_analysis_background,
+        test_id, step_result.step_id, step_result.captured_image_base64,
+        step, step_result.notes, tolerance_config, product_type_name
+    )
+    
+    updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    return updated
+
+def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
+    """For OCR steps, build a human-readable string of the text the AI read from the label,
+    pulled from the analysis 'detected_values'. Returns None for non-OCR steps or when nothing
+    was read. The raw values remain available inside ai_analysis.detected_values."""
+    if (step or {}).get("cv_task") != "OCR":
+        return None
+    dv = (ai_result or {}).get("detected_values")
+    if isinstance(dv, dict):
+        parts = [f"{k}: {v}" for k, v in dv.items() if v not in (None, "", [], {})]
+        return "; ".join(parts) if parts else None
+    if isinstance(dv, str) and dv.strip():
+        return dv.strip()
+    return None
+
+
+async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
+    """Background task: run Gemini AI analysis with auto-retry on failure."""
+    import time as _time
+
+    max_attempts = 2
+    for attempt in range(1, max_attempts + 1):
+        ai_start = _time.time()
+        try:
+            reference_images = await db.step_reference_images.find(
+                {"step_id": step_id}, {"_id": 0}
+            ).to_list(5)
+
+            # Add session context so AI knows unit configuration
+            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"sensor_count": 1, "power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
+            step_with_context = {**step}
+            if session_ctx:
+                sensor_count = session_ctx.get("sensor_count")
+                power_supply = session_ctx.get("power_supply")
+                step_with_context["_sensor_count"] = sensor_count
+                step_with_context["_power_supply"] = power_supply
+                step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
+                if sensor_count is not None:
+                    step_with_context["_channel_info"] = f"This unit has {sensor_count} sensor channel(s). " + (
+                        "Single channel = chlorine ONLY. Do not require pH or Turbidity." if int(sensor_count) == 1
+                        else f"{sensor_count} channels configured."
+                    )
+                step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
+                custom_values = session_ctx.get("custom_values")
+                if custom_values:
+                    step_with_context["_custom_values"] = custom_values
+
+            if tolerance_config:
+                step_with_context["_tolerance_config"] = tolerance_config
+
+            # Resolve conditional expected values based on what the QC engineer selected
+            resolved_expected_values = step.get("expected_values")
+            conditional_rules = step.get("conditional_expected_values") or []
+            custom_values_ctx = session_ctx.get("custom_values") if session_ctx else None
+            if conditional_rules and custom_values_ctx:
+                for rule in conditional_rules:
+                    when_field = rule.get("when_field", "")
+                    when_value = str(rule.get("when_value", ""))
+                    actual = str(custom_values_ctx.get(when_field, ""))
+                    if actual == when_value:
+                        if rule.get("expected_values"):
+                            resolved_expected_values = rule["expected_values"]
+                            step_with_context["expected_values"] = rule["expected_values"]
+                        if rule.get("pass_criteria"):
+                            step_with_context["pass_criteria"] = rule["pass_criteria"]
+                        logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
+                        break
+
+            ai_result = await analyze_image_with_ai(
+                image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
+            )
+            ai_elapsed = _time.time() - ai_start
+
+            status = ai_result.get("status", "warning")
+            if status == "error":
+                # Quota errors: don't retry
+                if ai_result.get("error_type") == "quota_exceeded":
+                    logger.warning(f"[VERIFY][BG] Quota exceeded for '{step.get('name')}', not retrying")
+                    break
+                if attempt < max_attempts:
+                    logger.warning(f"[VERIFY][BG] Attempt {attempt} failed for '{step.get('name')}', retrying...")
+                    import asyncio
+                    await asyncio.sleep(2)
+                    continue
+                break
+
+            logger.info(f"[VERIFY][BG] Step '{step.get('name')}' for test {test_id[:8]} | attempt={attempt} | ai={ai_elapsed:.1f}s | result={status}")
+            if ai_elapsed > 20:
+                logger.warning(f"[VERIFY][BG][SLOW] AI took {ai_elapsed:.1f}s for step '{step.get('name')}'")
+            break
+        except Exception as e:
+            ai_elapsed = _time.time() - ai_start
+            if attempt < max_attempts:
+                logger.warning(f"[VERIFY][BG] Attempt {attempt} error for '{step.get('name')}': {e}, retrying...")
+                import asyncio
+                await asyncio.sleep(2)
+                continue
+            logger.error(f"[VERIFY][BG] AI analysis failed for step '{step.get('name')}' after {max_attempts} attempts: {e}")
+            err_str = str(e)
+            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
+                status = "warning"
+                ai_result = {"status": "warning", "error_type": "quota_exceeded", "summary": "AI quota exceeded. Please wait a moment and retry.", "confidence": 0}
+            else:
+                status = "warning"
+                ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
+            break
+
+    # Convert any remaining "error" status to "warning" so session progress is not blocked
+    if status == "error":
+        status = "warning"
+        ai_result = {**ai_result, "status": "warning"}
+
+    # For OCR steps, extract the read text into an explicit, stored field so it can be
+    # shown in the UI and report and queried directly (kept alongside ai_analysis).
+    ocr_text = _extract_ocr_text(step, ai_result)
+
+    # Atomic update of just this step's fields to avoid race conditions
+    verified_at = datetime.now(timezone.utc).isoformat()
+    await db.test_sessions.update_one(
+        {"id": test_id, "step_results.step_id": step_id},
+        {"$set": {
+            "step_results.$.status": status,
+            "step_results.$.ai_analysis": ai_result,
+            "step_results.$.ocr_text": ocr_text,
+            "step_results.$.verified_at": verified_at
+        }}
+    )
+
+    # Re-fetch to calculate session progress
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        return
+
+    current_step, final_status, completed_at = _calculate_session_progress(session, step.get("step_number", 1))
+
+    await db.test_sessions.update_one(
+        {"id": test_id},
+        {"$set": {
+            "current_step": current_step,
+            "status": final_status,
+            "completed_at": completed_at
+        }}
+    )
+
+@router.get("/tests/{test_id}/step-status/{step_id}")
+async def get_step_status(test_id: str, step_id: str, user: dict = Depends(get_current_user)):
+    """Poll endpoint: check if a step's AI analysis is complete."""
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+    for sr in session["step_results"]:
+        if sr["step_id"] == step_id:
+            return {"status": sr["status"], "ai_analysis": sr.get("ai_analysis"), "ocr_text": sr.get("ocr_text"), "ocr_corrected": sr.get("ocr_corrected"), "test": session}
+    raise HTTPException(status_code=404, detail="Step result not found")
+
+
+@router.post("/tests/{test_id}/correct-ocr")
+async def correct_ocr_result(test_id: str, req: OCRCorrection, user: dict = Depends(get_current_user)):
+    """Manually correct a wrongly-read OCR result. Updates the stored reading AND saves the
+    correction (image + AI-read value + human value) as a training point for future OCR finetuning."""
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+
+    sr = next((s for s in session["step_results"] if s["step_id"] == req.step_id), None)
+    if not sr:
+        raise HTTPException(status_code=404, detail="Step not found in session")
+
+    original_ocr = sr.get("ocr_text")
+
+    # Update the stored OCR result with the human-verified value
+    await db.test_sessions.update_one(
+        {"id": test_id, "step_results.step_id": req.step_id},
+        {"$set": {
+            "step_results.$.ocr_text": req.corrected_text,
+            "step_results.$.ocr_corrected": True,
+            "step_results.$.ocr_original": original_ocr,
+        }}
+    )
+
+    # Persist the correction as a training point for future OCR model improvement
+    training_id = str(uuid.uuid4())
+    captured_b64 = sr.get("captured_image_base64")
+    s3_url = None
+    if captured_b64:
+        s3_url = upload_base64_to_s3(captured_b64, f"ocr-training/{req.step_id}/{training_id}.jpg")
+    training_doc = {
+        "id": training_id,
+        "test_id": test_id,
+        "step_id": req.step_id,
+        "product_id": session.get("product_id"),
+        "product_name": session.get("product_name"),
+        "step_name": sr.get("step_name"),
+        "image_base64": captured_b64,
+        "image_url": s3_url,
+        "ai_read_value": original_ocr,
+        "corrected_value": req.corrected_text,
+        "notes": req.notes,
+        "corrected_by": user.get("name"),
+        "corrected_by_id": user.get("id"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.ocr_training_data.insert_one(training_doc)
+    logger.info(f"[OCR] Correction saved as training point for step '{sr.get('step_name')}' (test {test_id[:8]}): '{original_ocr}' -> '{req.corrected_text}'")
+
+    return {
+        "status": "corrected",
+        "ocr_text": req.corrected_text,
+        "ai_read_value": original_ocr,
+        "training_point_id": training_doc["id"],
+    }
+
+
+@router.get("/ocr-training-data")
+async def list_ocr_training_data(product_id: Optional[str] = None, include_images: bool = False, user: dict = Depends(require_admin)):
+    """List OCR correction training points (admin). These are human-verified labels captured when an
+    OCR reading was wrong, usable for finetuning. Images omitted by default to keep the payload small."""
+    query = {"product_id": product_id} if product_id else {}
+    projection = {"_id": 0} if include_images else {"_id": 0, "image_base64": 0}
+    items = await db.ocr_training_data.find(query, projection).sort("created_at", -1).to_list(500)
+    return {"count": len(items), "training_data": items}
+
+
+@router.post("/admin/migrate-images-to-s3")
+async def migrate_images_to_s3(user: dict = Depends(require_admin)):
+    """One-time migration: push all base64 images already in the DB up to S3 and backfill their
+    URL fields. Idempotent — skips records that already have an S3 URL. base64 is kept as fallback."""
+    if not s3_enabled():
+        raise HTTPException(status_code=400, detail="S3 is not configured (missing S3_ACCESS_KEY / S3_SECRET_KEY).")
+
+    report = {"reference_images": 0, "step_inline": 0, "captured": 0, "ocr_training": 0, "failures": 0}
+
+    # 1. step_reference_images
+    async for ref in db.step_reference_images.find(
+        {"image_base64": {"$ne": None}, "image_url": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "step_id": 1, "image_base64": 1}
+    ):
+        url = upload_base64_to_s3(ref["image_base64"], f"references/{ref.get('step_id')}/{ref['id']}.jpg")
+        if url:
+            await db.step_reference_images.update_one({"id": ref["id"]}, {"$set": {"image_url": url}})
+            report["reference_images"] += 1
+        else:
+            report["failures"] += 1
+
+    # 2. verification_steps inline reference_image_base64
+    async for step in db.verification_steps.find(
+        {"reference_image_base64": {"$ne": None}, "reference_image_url": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "reference_image_base64": 1}
+    ):
+        url = upload_base64_to_s3(step["reference_image_base64"], f"step-references/{step['id']}.jpg")
+        if url:
+            await db.verification_steps.update_one({"id": step["id"]}, {"$set": {"reference_image_url": url}})
+            report["step_inline"] += 1
+        else:
+            report["failures"] += 1
+
+    # 3. test_sessions step_results captured images
+    async for sess in db.test_sessions.find(
+        {"step_results.captured_image_base64": {"$ne": None}}, {"_id": 0, "id": 1, "step_results": 1}
+    ):
+        for sr in sess.get("step_results", []):
+            b64 = sr.get("captured_image_base64")
+            if not b64 or sr.get("captured_image_url"):
+                continue
+            url = upload_base64_to_s3(b64, f"captured/{sess['id']}/{sr.get('step_id')}.jpg")
+            if url:
+                await db.test_sessions.update_one(
+                    {"id": sess["id"], "step_results.step_id": sr.get("step_id")},
+                    {"$set": {"step_results.$.captured_image_url": url}}
+                )
+                report["captured"] += 1
+            else:
+                report["failures"] += 1
+
+    # 4. ocr_training_data
+    async for td in db.ocr_training_data.find(
+        {"image_base64": {"$ne": None}, "image_url": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "step_id": 1, "image_base64": 1}
+    ):
+        url = upload_base64_to_s3(td["image_base64"], f"ocr-training/{td.get('step_id')}/{td['id']}.jpg")
+        if url:
+            await db.ocr_training_data.update_one({"id": td["id"]}, {"$set": {"image_url": url}})
+            report["ocr_training"] += 1
+        else:
+            report["failures"] += 1
+
+    total = report["reference_images"] + report["step_inline"] + report["captured"] + report["ocr_training"]
+    logger.info(f"[S3-MIGRATE] Migrated {total} images to S3: {report}")
+    return {"message": f"Migrated {total} images to S3", "details": report}
+
+
+@router.post("/admin/copy-finetuning")
+async def copy_finetuning_images(user: dict = Depends(require_admin)):
+    """Copy reference images from Product 1 (WQA-3000) to Product 2 (JJM-UP) for matching steps.
+    Skips steps that already have reference images on Product 2. Safe to run multiple times."""
+    product_1 = await db.products.find_one({"name": {"$regex": "Water Quality Analyzer"}}, {"_id": 0, "id": 1, "name": 1})
+    product_2 = await db.products.find_one({"name": {"$regex": "Chlorine & Turbidity Analyzer"}}, {"_id": 0, "id": 1, "name": 1})
+    if not product_1:
+        raise HTTPException(status_code=404, detail="Product 1 (Water Quality Analyzer) not found. Run /api/seed first.")
+    if not product_2:
+        raise HTTPException(status_code=404, detail="Product 2 (Chlorine & Turbidity Analyzer) not found. Run /api/seed-product-2 first.")
+
+    # Product 1 step_number -> Product 2 step_number
+    mirror_map = {1: 1, 2: 2, 3: 3, 4: 5, 5: 12, 6: 13, 7: 14, 8: 15, 9: 17, 10: 18, 12: 19, 13: 20, 14: 21}
+
+    p1_steps = await db.verification_steps.find({"product_id": product_1["id"]}, {"_id": 0}).to_list(100)
+    p2_steps = await db.verification_steps.find({"product_id": product_2["id"]}, {"_id": 0}).to_list(100)
+    p1_by_num = {s["step_number"]: s for s in p1_steps}
+    p2_by_num = {s["step_number"]: s for s in p2_steps}
+
+    copied = []
+    for p1_num, p2_num in mirror_map.items():
+        src = p1_by_num.get(p1_num)
+        dst = p2_by_num.get(p2_num)
+        if not src or not dst:
+            continue
+
+        # Copy inline reference_image_base64 / reference_image_url if dst doesn't have one
+        inline_update = {}
+        if src.get("reference_image_base64") and not dst.get("reference_image_base64"):
+            inline_update["reference_image_base64"] = src["reference_image_base64"]
+        if src.get("reference_image_url") and not dst.get("reference_image_url"):
+            inline_update["reference_image_url"] = src["reference_image_url"]
+        if inline_update:
+            await db.verification_steps.update_one({"id": dst["id"]}, {"$set": inline_update})
+
+        # Copy gallery reference images (skip if dst step already has gallery images)
+        existing_count = await db.step_reference_images.count_documents({"step_id": dst["id"]})
+        if existing_count > 0:
+            continue
+        gallery = await db.step_reference_images.find({"step_id": src["id"]}, {"_id": 0}).to_list(50)
+        gallery_copied = 0
+        for ref in gallery:
+            new_ref = {
+                **ref,
+                "id": str(uuid.uuid4()),
+                "step_id": dst["id"],
+                "mirrored_from_step_id": src["id"],
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await db.step_reference_images.insert_one(new_ref)
+            gallery_copied += 1
+        if gallery_copied or inline_update:
+            copied.append({
+                "p1_step": f"{p1_num} ({src.get('name')})",
+                "p2_step": f"{p2_num} ({dst.get('name')})",
+                "gallery_images": gallery_copied,
+                "inline_copied": bool(inline_update),
+            })
+
+    return {
+        "message": f"Copied finetuning images for {len(copied)} steps from {product_1['name']} to {product_2['name']}",
+        "steps_copied": copied,
+        "steps_to_train_separately": [4, 6, 7, 8, 9, 10, 11, 16],
+    }
+
+
+@router.post("/tests/{test_id}/re-analyze")
+async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    """Re-analyze an existing captured image with current AI settings and step descriptions."""
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+
+    # Find the step result with the captured image
+    sr = next((s for s in session["step_results"] if s["step_id"] == req.step_id), None)
+    if not sr:
+        raise HTTPException(status_code=404, detail="Step not found in session")
+
+    image_base64 = sr.get("captured_image_base64")
+    if not image_base64:
+        raise HTTPException(status_code=400, detail="No captured image found for this step. Capture a photo first.")
+
+    step = await db.verification_steps.find_one({"id": req.step_id}, {"_id": 0})
+    if not step:
+        raise HTTPException(status_code=404, detail="Step definition not found")
+
+    # Save current result to retry history
+    for i, s in enumerate(session["step_results"]):
+        if s["step_id"] == req.step_id and s["status"] not in ("pending", "analyzing"):
+            prev = {
+                "attempt": s.get("retry_count", 0),
+                "status": s["status"],
+                "ai_analysis": s.get("ai_analysis"),
+                "notes": s.get("notes"),
+                "verified_at": s.get("verified_at"),
+                "manual_override": s.get("manual_override"),
+            }
+            history = s.get("retry_history", [])
+            history.append(prev)
+            session["step_results"][i]["retry_history"] = history
+            session["step_results"][i]["retry_count"] = s.get("retry_count", 0) + 1
+            break
+
+    # Mark as analyzing
+    _update_step_result(session, req.step_id, "analyzing", image_base64, {"status": "analyzing", "message": "Re-analyzing with updated AI settings..."}, sr.get("notes"))
+    for s in session["step_results"]:
+        if s["step_id"] == req.step_id:
+            s["manual_override"] = None
+            break
+
+    await db.test_sessions.update_one(
+        {"id": test_id},
+        {"$set": {"step_results": session["step_results"]}}
+    )
+
+    # Fetch tolerance config and product type name
+    product = await db.products.find_one({"id": session["product_id"]}, {"_id": 0, "tolerance_config": 1, "product_type_name": 1})
+    tolerance_config = (product or {}).get("tolerance_config")
+    product_type_name = (product or {}).get("product_type_name") or "Industrial"
+
+    # Run AI in background with the SAME image but UPDATED step description
+    background_tasks.add_task(
+        _run_ai_analysis_background,
+        test_id, req.step_id, image_base64, step, sr.get("notes"), tolerance_config, product_type_name
+    )
+
+    updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    return updated
+
+@router.post("/tests/{test_id}/manual-override")
+async def manual_override_step(test_id: str, override: ManualOverride, user: dict = Depends(get_current_user)):
+    """Manually accept or reject a step with comments."""
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+
+    if override.action not in ("accept", "reject"):
+        raise HTTPException(status_code=400, detail="Action must be 'accept' or 'reject'")
+
+    status = "pass" if override.action == "accept" else "fail"
+    override_doc = {
+        "action": override.action,
+        "comments": override.comments,
+        "overridden_by": user["name"],
+        "overridden_at": datetime.now(timezone.utc).isoformat()
+    }
+
+    await db.test_sessions.update_one(
+        {"id": test_id, "step_results.step_id": override.step_id},
+        {"$set": {
+            "step_results.$.status": status,
+            "step_results.$.manual_override": override_doc,
+            "step_results.$.verified_at": datetime.now(timezone.utc).isoformat()
+        }}
+    )
+
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    step_num = next((sr["step_number"] for sr in session["step_results"] if sr["step_id"] == override.step_id), 1)
+    current_step, final_status, completed_at = _calculate_session_progress(session, step_num)
+    await db.test_sessions.update_one(
+        {"id": test_id},
+        {"$set": {"current_step": current_step, "status": final_status, "completed_at": completed_at}}
+    )
+
+    updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    return updated
+
+@router.post("/tests/{test_id}/skip-step")
+async def skip_step(test_id: str, skip: StepSkip, user: dict = Depends(get_current_user)):
+    """Skip a step with a documented reason."""
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+
+    await db.test_sessions.update_one(
+        {"id": test_id, "step_results.step_id": skip.step_id},
+        {"$set": {
+            "step_results.$.status": "skipped",
+            "step_results.$.skipped": True,
+            "step_results.$.skip_reason": skip.reason,
+            "step_results.$.verified_at": datetime.now(timezone.utc).isoformat(),
+            "step_results.$.manual_override": {
+                "action": "skip",
+                "comments": skip.reason,
+                "overridden_by": user["name"],
+                "overridden_at": datetime.now(timezone.utc).isoformat()
+            }
+        }}
+    )
+
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    step_num = next((sr["step_number"] for sr in session["step_results"] if sr["step_id"] == skip.step_id), 1)
+    current_step, final_status, completed_at = _calculate_session_progress(session, step_num)
+    await db.test_sessions.update_one(
+        {"id": test_id},
+        {"$set": {"current_step": current_step, "status": final_status, "completed_at": completed_at}}
+    )
+
+    updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+    return updated

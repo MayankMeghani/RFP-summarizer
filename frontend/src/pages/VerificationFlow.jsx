@@ -207,6 +207,7 @@ export default function VerificationFlow() {
             const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
             if (pollRes.data.status === "pass") { toast.success(`${stepName}: Passed`, { duration: 3000 }); }
             else if (pollRes.data.status === "fail") { toast.error(`${stepName}: Failed — check results`, { duration: 5000 }); }
+            else if (pollRes.data.ai_analysis?.error_type) { toast.error(`${stepName}: AI error — see details below`, { duration: 6000 }); }
             else { toast.info(`${stepName}: Warning — review needed`, { duration: 4000 }); }
             if (updatedTest && updatedTest.status !== "in_progress") {
               if (updatedTest.status === "passed") { toast.success("Test passed!"); }
@@ -307,6 +308,7 @@ export default function VerificationFlow() {
             const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
             if (pollRes.data.status === "pass") toast.success(`${stepName}: Passed (re-analysis)`);
             else if (pollRes.data.status === "fail") toast.error(`${stepName}: Failed (re-analysis)`);
+            else if (pollRes.data.ai_analysis?.error_type) toast.error(`${stepName}: AI error — see details below`, { duration: 6000 });
             else toast.info(`${stepName}: Warning (re-analysis)`);
           }
         } catch {

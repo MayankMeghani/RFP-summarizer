@@ -148,8 +148,8 @@ def build_product_info(story, session, section_header_style, format_datetime_ist
     product_rows = [
         ["Product Name", session["product_name"]],
         ["Serial Number", session.get("serial_number") or "N/A"],
-        ["Sensor Configuration", f"{session['sensor_count']} Sensor{'s' if session['sensor_count'] > 1 else ''}"],
-        ["Power Supply", session["power_supply"]],
+        ["Sensor Configuration", f"{session['sensor_count']} Sensor{'s' if (session['sensor_count'] or 0) > 1 else ''}" if session.get('sensor_count') is not None else "N/A"],
+        ["Power Supply", session.get("power_supply") or "N/A"],
     ]
     tbl = Table(product_rows, colWidths=[150, 365])
     tbl.setStyle(_INFO_TABLE_STYLE)
