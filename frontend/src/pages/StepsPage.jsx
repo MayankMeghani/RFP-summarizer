@@ -16,6 +16,7 @@ export default function StepsPage() {
   const compressionSettings = useCompressionSettings();
   const fileInputRef = useRef(null);
   const [products, setProducts] = useState([]);
+  const [productTypes, setProductTypes] = useState([]);
   const [phases, setPhases] = useState([]);
   const [cvTemplates, setCvTemplates] = useState({});
   const [steps, setSteps] = useState([]);
@@ -40,8 +41,9 @@ export default function StepsPage() {
     expected_values: {},
     pass_criteria: "",
     mandatory: false,
-    expected_pattern: "",
+
     report_mapping: null,
+    qc_mappings: [],
     conditional_expected_values: [],
   });
 
@@ -49,9 +51,13 @@ export default function StepsPage() {
 
   const fetchProducts = useCallback(async () => {
     try {
-      const response = await axios.get(`${API}/products`, { headers });
-      setProducts(response.data);
-      if (response.data.length > 0) { setSelectedProduct(response.data[0].id); }
+      const [prodRes, typeRes] = await Promise.all([
+        axios.get(`${API}/products`, { headers }),
+        axios.get(`${API}/product-types`, { headers }),
+      ]);
+      setProducts(prodRes.data);
+      setProductTypes(typeRes.data);
+      if (prodRes.data.length > 0) { setSelectedProduct(prodRes.data[0].id); }
     } catch (error) {
       toast.error("Failed to load products");
     } finally {
@@ -112,8 +118,9 @@ export default function StepsPage() {
         expected_values: step.expected_values || {},
         pass_criteria: step.pass_criteria || "",
         mandatory: step.mandatory || false,
-        expected_pattern: step.expected_pattern || "",
+
         report_mapping: step.report_mapping || null,
+        qc_mappings: step.qc_mappings || (step.qc_mapping ? [step.qc_mapping] : []),
         conditional_expected_values: step.conditional_expected_values || [],
       });
     } else {
@@ -130,6 +137,7 @@ export default function StepsPage() {
         reference_image_base64: null,
         expected_values: {},
         pass_criteria: "",
+        qc_mappings: [],
         conditional_expected_values: [],
       });
     }
@@ -327,6 +335,10 @@ export default function StepsPage() {
         onPhaseChange={handlePhaseChange}
         onSubmit={handleSubmit}
         productInputFields={products.find(p => p.id === selectedProduct)?.test_input_fields || []}
+        reportTemplate={(() => {
+          const prod = products.find(p => p.id === selectedProduct);
+          return productTypes.find(t => t.id === prod?.product_type_id)?.report_template || null;
+        })()}
       />
 
       {steps.length === 0 ? (

@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Dict, Any
 import uuid
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 import jwt
@@ -304,16 +305,51 @@ class TestInputField(BaseModel):
     placeholder: Optional[str] = None
     options: Optional[List[str]] = None  # predefined choices for "select" type
 
+
+class QCReportRow(BaseModel):
+    id: str
+    label: str
+    observationType: str                    # "symbol" | "text"
+    required: bool = False
+    source: str                             # "step_result" | "session_field" | "static"
+    # source == "step_result"
+    separator: str = ", "                   # joins multiple step values when multiple steps map here
+    # source == "session_field"
+    session_field: Optional[str] = None    # key in session.custom_values (or top-level session field)
+    value_map: Optional[Dict[str, str]] = None  # e.g. {"1": "Single", "2": "Dual"}
+    # source == "static"
+    static_value: Optional[str] = None
+
+
+class QCReportSection(BaseModel):
+    key: str
+    title: str
+    rows: List[QCReportRow]
+
+
+class QCReportTemplate(BaseModel):
+    title: str
+    sections: List[QCReportSection]
+
+
+class StepQCMapping(BaseModel):
+    section_key: str                       # matches QCReportSection.key
+    row_id: str                            # matches QCReportRow.id
+    extraction_key: Optional[str] = None  # for text rows: key to read from ai_analysis.detected_values
+
+
 class ProductTypeCreate(BaseModel):
     name: str
     code: str  # e.g., water_analyzer, gas_analyzer
     description: str
     icon: str = "droplets"  # Icon name for UI
+    status: str = "draft"   # "draft" | "active"
     default_sensor_options: Optional[List[int]] = None
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
     report_template: Optional[Dict[str, Any]] = None
+
 
 class ProductTypeResponse(BaseModel):
     id: str
@@ -321,6 +357,7 @@ class ProductTypeResponse(BaseModel):
     code: str
     description: str
     icon: str
+    status: str = "draft"
     default_sensor_options: Optional[List[int]] = None
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[Dict[str, Any]]] = None
@@ -338,6 +375,7 @@ class ProductCreate(BaseModel):
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
+    qc_session_mappings: Optional[Dict[str, str]] = None  # row_id → session field key
 
 class ProductResponse(BaseModel):
     id: str
@@ -351,6 +389,7 @@ class ProductResponse(BaseModel):
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
+    qc_session_mappings: Optional[Dict[str, str]] = None
     created_at: Optional[str] = None
     created_by: Optional[str] = None
 
@@ -366,10 +405,12 @@ class VerificationStepCreate(BaseModel):
     expected_values: Optional[Dict[str, Any]] = None
     pass_criteria: Optional[str] = None
     mandatory: bool = False  # If True, this step MUST pass for the test to complete
-    expected_pattern: Optional[str] = None  # Regex pattern the OCR'd value should match (readable + on-pattern)
-    report_mapping: Optional[Dict[str, Any]] = None
-    # Each rule: {"when_field": "temperature", "when_value": "130", "expected_values": {...}, "pass_criteria": "..."}
+
+    report_mapping: Optional[Dict[str, Any]] = None  # legacy — use qc_mappings for new products
+    qc_mapping: Optional[StepQCMapping] = None       # legacy single mapping — use qc_mappings
+    qc_mappings: Optional[List[StepQCMapping]] = None  # maps this step to multiple QC report rows
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
+
 
 class VerificationStepResponse(BaseModel):
     id: str
@@ -387,8 +428,9 @@ class VerificationStepResponse(BaseModel):
     expected_values: Optional[Dict[str, Any]] = None
     pass_criteria: Optional[str] = None
     mandatory: bool = False
-    expected_pattern: Optional[str] = None
-    report_mapping: Optional[Dict[str, Any]] = None
+    report_mapping: Optional[Dict[str, Any]] = None  # legacy
+    qc_mapping: Optional[Dict[str, Any]] = None       # legacy single mapping
+    qc_mappings: Optional[List[Dict[str, Any]]] = None  # maps to multiple QC report rows
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
     created_at: str
 
@@ -1932,11 +1974,12 @@ async def update_product_type(type_id: str, product_type: ProductTypeCreate, use
     existing = await db.product_types.find_one({"id": type_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Product type not found")
-    
-    await db.product_types.update_one(
-        {"id": type_id},
-        {"$set": product_type.model_dump()}
-    )
+
+    update_fields = product_type.model_dump()
+    # Preserve status — only changeable via /activate endpoint
+    update_fields["status"] = existing.get("status", "draft")
+
+    await db.product_types.update_one({"id": type_id}, {"$set": update_fields})
     updated = await db.product_types.find_one({"id": type_id}, {"_id": 0})
     return ProductTypeResponse(**updated)
 
@@ -1946,11 +1989,67 @@ async def delete_product_type(type_id: str, user: dict = Depends(require_admin))
     products_using = await db.products.count_documents({"product_type_id": type_id})
     if products_using > 0:
         raise HTTPException(status_code=400, detail=f"Cannot delete: {products_using} products use this type")
-    
+
     result = await db.product_types.delete_one({"id": type_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Product type not found")
     return {"message": "Product type deleted"}
+
+
+async def _get_qc_template_coverage(type_id: str) -> dict:
+    """Check which required step_result text rows in a product type's template
+    have at least one step mapped across all products of that type.
+    Returns: { covered: [...], missing: [...], non_step_rows: [...] }"""
+    product_type = await db.product_types.find_one({"id": type_id}, {"_id": 0})
+    if not product_type:
+        return {"covered": [], "missing": [], "non_step_rows": [], "error": "Product type not found"}
+
+    template = product_type.get("report_template")
+    if not template or not template.get("sections"):
+        return {"covered": [], "missing": [], "non_step_rows": [], "error": "No QC report template defined"}
+
+    # Collect all step qc_mappings across products of this type
+    products = await db.products.find({"product_type_id": type_id}, {"_id": 0, "id": 1}).to_list(200)
+    product_ids = [p["id"] for p in products]
+    mapped_rows = set()
+    if product_ids:
+        steps = await db.verification_steps.find(
+            {"product_id": {"$in": product_ids}, "qc_mapping": {"$exists": True, "$ne": None}},
+            {"_id": 0, "qc_mapping": 1}
+        ).to_list(2000)
+        for s in steps:
+            qm = s.get("qc_mapping")
+            if isinstance(qm, dict) and qm.get("section_key") and qm.get("row_id"):
+                mapped_rows.add((qm["section_key"], qm["row_id"]))
+
+    covered, missing, non_step_rows = [], [], []
+    for section in template.get("sections", []):
+        for row in section.get("rows", []):
+            row_ref = {
+                "section_key": section["key"],
+                "row_id": row["id"],
+                "label": row.get("label", row["id"]),
+                "required": row.get("required", False),
+            }
+            source = row.get("source", "step_result")
+            if source != "step_result":
+                non_step_rows.append(row_ref)
+            elif (section["key"], row["id"]) in mapped_rows:
+                covered.append(row_ref)
+            else:
+                missing.append(row_ref)
+
+    return {"covered": covered, "missing": missing, "non_step_rows": non_step_rows}
+
+
+
+@api_router.get("/product-types/{type_id}/coverage")
+async def get_product_type_coverage(type_id: str, user: dict = Depends(require_admin)):
+    """Return QC template coverage: which rows have mapped steps and which are missing."""
+    coverage = await _get_qc_template_coverage(type_id)
+    if coverage.get("error"):
+        raise HTTPException(status_code=400, detail=coverage["error"])
+    return coverage
 
 # ==================== PHASE ENDPOINTS ====================
 
@@ -2226,6 +2325,26 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
     if not steps:
         raise HTTPException(status_code=400, detail="Cannot start a test session: this product has no verification steps configured.")
 
+    # Guard: for products with a QC report template, all required session_field values must be present
+    product_type = await db.product_types.find_one({"id": product.get("product_type_id", "")}, {"_id": 0}) if product.get("product_type_id") else None
+    if product_type:
+        template = product_type.get("report_template")
+        if template and template.get("sections"):
+            custom_vals = session.custom_values or {}
+            missing_fields = []
+            for pt_section in template["sections"]:
+                for row in pt_section.get("rows", []):
+                    if row.get("source") == "session_field" and row.get("required"):
+                        field_key = row.get("session_field") or re.sub(r'[^a-z0-9]+', '_', row.get("label", "").lower()).strip('_')
+                        val = custom_vals.get(field_key) or getattr(session, field_key, None)
+                        if not val and val != 0:
+                            missing_fields.append(row.get("label", field_key))
+            if missing_fields:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot start test: required fields not provided: {', '.join(missing_fields)}"
+                )
+
     # Initialize step results
     step_results = []
     for step in steps:
@@ -2254,6 +2373,7 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
         "sensor_count": session.sensor_count,
         "power_supply": session.power_supply,
         "serial_number": session.serial_number,
+        "custom_values": session.custom_values or {},
         "status": "in_progress",
         "current_step": 1,
         "total_steps": len(steps),
@@ -4521,6 +4641,230 @@ async def health_check():
 
 # ==================== CUSTOM QC REPORT ENDPOINTS ====================
 
+# ---- New template-driven helpers ----
+
+def _is_new_template_schema(template: dict) -> bool:
+    """True if the template uses new schema: rows have 'id' and 'source' fields."""
+    if not template or not template.get("sections"):
+        return False
+    for section in template["sections"]:
+        for row in section.get("rows", []):
+            if "id" in row and "source" in row:
+                return True
+    return False
+
+
+def _normalize_template(template: dict) -> dict:
+    """Ensure every template row has 'id' and 'source' so the new code path always runs.
+    Old templates have neither; we derive stable ids from section key + row index."""
+    if not template:
+        return template
+    sections = []
+    for section in template.get("sections", []):
+        sec_key = section.get("key", f"s{len(sections)}")
+        rows = []
+        for idx, row in enumerate(section.get("rows", [])):
+            row = dict(row)
+            if "id" not in row:
+                row["id"] = f"{sec_key}_r{str(idx + 1).zfill(2)}"
+            if "source" not in row:
+                row["source"] = "step_result"
+            if "label" not in row:
+                row["label"] = row.get("particulars", row["id"])
+            rows.append(row)
+        sections.append({**section, "rows": rows})
+    return {**template, "sections": sections}
+
+
+def _status_to_symbol(status: str) -> str:
+    """Convert step status to QC report observation symbol."""
+    if status == "pass":
+        return "○"
+    if status == "fail":
+        return "×"
+    if status == "warning":
+        return "△"
+    return ""   # pending / skipped → blank, engineer fills manually
+
+
+_SYMBOL_SEVERITY = {"×": 3, "△": 2, "○": 1, "": 0, "/": -1}
+
+
+def _worse_symbol(a, b) -> str:
+    """Return the symbol with higher severity. None means no result yet (lowest priority)."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return a if _SYMBOL_SEVERITY.get(a, 0) >= _SYMBOL_SEVERITY.get(b, 0) else b
+
+
+_PACKING_SEVERITY = {"Needs Attention": 2, "Not Included": 2, "Pending": 2,
+                     "Properly Done": 1, "Not Required": 1, "Included": 1, "Not Done": 0, "": 0}
+
+
+def _worse_packing(a: str, b: str) -> str:
+    return a if _PACKING_SEVERITY.get(a, 0) >= _PACKING_SEVERITY.get(b, 0) else b
+
+
+def _get_session_field_value(session: dict, field_key: str, value_map: dict = None) -> str:
+    """Read a value from session.custom_values or top-level session fields, apply optional value_map."""
+    val = (session.get("custom_values") or {}).get(field_key)
+    if val is None:
+        val = session.get(field_key)
+    if val is None:
+        return ""
+    val_str = str(val)
+    return (value_map or {}).get(val_str, val_str)
+
+
+def _build_qc_sections_new(template: dict, session: dict, step_results: list, step_defs: dict, session_field_mappings: dict = None) -> dict:
+    """Build final section rows from new-schema template + session + step results.
+
+    Symbol rows:  worst_status aggregation across all mapped steps.
+    Text rows:    all_values aggregation — collects every unique extracted value, joins with separator.
+    Packing/touchup/inclusion rows: worst-severity aggregation.
+    session_field rows: filled from session.custom_values.
+    static rows: fixed value from template.
+
+    Returns { section_key: [row_list] } ready for JSON.
+    """
+    # Accumulators keyed by (section_key, row_id)
+    symbol_acc = {}   # -> worst symbol string
+    text_acc = {}     # -> list of unique text values
+    packing_acc = {}  # -> worst packing/touchup/inclusion string
+
+    # Build row state from template — static + session_field filled immediately
+    section_rows = {}  # section_key -> ordered list of row dicts
+    for section_def in template.get("sections", []):
+        sec_key = section_def["key"]
+        rows = []
+        for row_def in section_def.get("rows", []):
+            row_id = row_def["id"]
+            obs_type = row_def.get("observationType", "symbol")
+            source = row_def.get("source", "step_result")
+            obs = ""
+            if source == "static":
+                obs = str(row_def.get("static_value") or "")
+            elif source == "session_field":
+                # Priority: product mapping → explicit row key → label-derived key
+                field_key = (session_field_mappings or {}).get(row_id) or \
+                            row_def.get("session_field") or \
+                            re.sub(r'[^a-z0-9]+', '_', row_def.get("label", "").lower()).strip('_')
+                obs = _get_session_field_value(session, field_key, row_def.get("value_map"))
+            rows.append({
+                "id": row_id,
+                "check_point": row_def.get("label", ""),
+                "observation": obs,
+                "remarks": "",
+                "observationType": obs_type,
+                "source": source,
+                "required": bool(row_def.get("required", False)),
+                "_separator": row_def.get("separator", ", "),
+            })
+            key = (sec_key, row_id)
+            if source == "step_result":
+                if obs_type == "text":
+                    text_acc[key] = []
+                elif obs_type in ("packing", "touchup", "inclusion"):
+                    packing_acc[key] = ""
+                else:
+                    symbol_acc[key] = None
+        section_rows[sec_key] = rows
+
+    # Process each step result
+    for sr in step_results:
+        step_def = step_defs.get(sr.get("step_id"), {})
+        # Support qc_mappings (list) with fallback to legacy qc_mapping (single)
+        raw_mappings = step_def.get("qc_mappings") or []
+        if not raw_mappings and step_def.get("qc_mapping"):
+            raw_mappings = [step_def["qc_mapping"]]
+        if not raw_mappings:
+            continue
+
+        status = sr.get("status", "pending")
+        ai_analysis = sr.get("ai_analysis") or {}
+        ocr_text = sr.get("ocr_text")
+
+        for qc_map in raw_mappings:
+            if not isinstance(qc_map, dict):
+                continue
+            sec_key = qc_map.get("section_key")
+            row_id = qc_map.get("row_id")
+            if not sec_key or not row_id or sec_key not in section_rows:
+                continue
+            target = next((r for r in section_rows[sec_key] if r["id"] == row_id), None)
+            if not target or target.get("source") != "step_result":
+                continue
+
+            obs_type = target["observationType"]
+            key = (sec_key, row_id)
+
+            if obs_type == "text":
+                extraction_key = qc_map.get("extraction_key") or ""
+                dv = ai_analysis.get("detected_values") or {}
+                extracted_parts = []
+                if extraction_key and isinstance(dv, dict):
+                    for ek in [k.strip() for k in extraction_key.split(",") if k.strip()]:
+                        raw = dv.get(ek)
+                        if raw is not None:
+                            raw_str = str(raw).strip()
+                            if raw_str and raw_str.lower() not in ("true", "false", "none", "null"):
+                                extracted_parts.append(raw_str)
+                val = "; ".join(extracted_parts) if extracted_parts else (ocr_text or None)
+                if val:
+                    existing = text_acc.get(key, [])
+                    if val not in existing:
+                        existing.append(val)
+                    text_acc[key] = existing
+
+            elif obs_type in ("packing", "touchup", "inclusion"):
+                if obs_type == "packing":
+                    val = "Properly Done" if status == "pass" else ("Needs Attention" if status in ("fail", "warning") else "Not Done")
+                elif obs_type == "touchup":
+                    val = "Not Required" if status == "pass" else ("Pending" if status in ("fail", "warning") else "Not Required")
+                else:
+                    val = "Included" if status == "pass" else "Not Included"
+                packing_acc[key] = _worse_packing(packing_acc.get(key, ""), val)
+
+            else:  # symbol
+                symbol_acc[key] = _worse_symbol(symbol_acc.get(key), _status_to_symbol(status))
+
+    # Apply accumulators back to rows, strip internal fields
+    result = {}
+    for sec_key, rows in section_rows.items():
+        clean = []
+        for row in rows:
+            configured = True
+            if row["source"] == "step_result":
+                key = (sec_key, row["id"])
+                obs_type = row["observationType"]
+                if obs_type == "text":
+                    row["observation"] = row["_separator"].join(text_acc.get(key, []))
+                elif obs_type in ("packing", "touchup", "inclusion"):
+                    row["observation"] = packing_acc.get(key, "")
+                else:
+                    row["observation"] = symbol_acc.get(key) or ""
+                configured = bool(row["observation"])
+                if not configured and row.get("required"):
+                    obs_type = row["observationType"]
+                    row["observation"] = "/" if obs_type == "symbol" else "Not Applicable"
+            clean.append({
+                "id": row["id"],
+                "check_point": row["check_point"],
+                "observation": row["observation"],
+                "remarks": row["remarks"],
+                "observationType": row["observationType"],
+                "source": row["source"],
+                "required": bool(row.get("required", False)),
+                "configured": configured,
+            })
+        result[sec_key] = clean
+    return result
+
+
+# ---- Legacy keyword-based helpers (kept for products without qc_mapping) ----
+
 def _categorize_step_to_sections(step_name: str, status: str, ai_analysis: dict, ocr_text: str = None):
     name_lower = step_name.lower()
     detected_values = (ai_analysis or {}).get("detected_values", {})
@@ -4782,125 +5126,176 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
         raise HTTPException(status_code=404, detail="Test session not found")
 
     existing_report = session.get("custom_qc_report")
-    if existing_report:
-        extracted = session.get("custom_qc_extracted")
-        existing_report["extraction_done"] = bool(extracted)
-        existing_report["previously_saved"] = True
-        if not extracted:
-            background_tasks.add_task(_extract_details_for_qc_report, test_id, session)
-        return existing_report
 
-    # Look up product and product type to check for report_template
+    # Load product type + template
     report_template = None
     report_title = None
-    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1})
+    session_field_mappings = {}
+    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1})
     if product and product.get("product_type_id"):
+        session_field_mappings = product.get("qc_session_mappings") or {}
         product_type = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0})
         if product_type:
             report_template = product_type.get("report_template")
             if report_template:
-                report_title = report_template.get("title") or report_template.get("report_title") or product_type.get("name", "System Inspection Report")
+                report_title = (report_template.get("title") or product_type.get("name", "System Inspection Report"))
 
-    general_details = {
-        "qc_engineer": session.get("tester_name", ""),
-        "date_of_inspection": session.get("completed_at") or session.get("started_at", ""),
+    # Auto-fill known keys from session data
+    _AUTO_FILL = {
+        "qc_engineer":         session.get("tester_name", ""),
+        "date_of_inspection":  (session.get("completed_at") or session.get("started_at", "")).split("T")[0],
         "enclosure_serial_no": session.get("serial_number", ""),
-        "customer_name": "",
-        "customer_po_wo": "",
-        "asl_so_no": "",
     }
 
-    # Build sections from template or fall back to hardcoded
-    result, used_template = _build_sections_from_template(report_template)
+    # If template defines general_detail_fields, build from those; otherwise use defaults
+    gd_fields = (report_template or {}).get("general_detail_fields") if report_template else None
+    if gd_fields:
+        general_details = {f["key"]: _AUTO_FILL.get(f["key"], "") for f in gd_fields}
+    else:
+        general_details = {
+            "qc_engineer":         _AUTO_FILL["qc_engineer"],
+            "date_of_inspection":  _AUTO_FILL["date_of_inspection"],
+            "enclosure_serial_no": _AUTO_FILL["enclosure_serial_no"],
+            "customer_name":       "",
+            "customer_po_wo":      "",
+            "asl_so_no":           "",
+        }
 
-    if used_template:
-        # Template-driven path: result is a dict of section_key -> rows
-        template_sections = result
+    step_results = session.get("step_results", [])
 
-        # Build a lookup of step definitions for report_mapping
-        step_ids = [sr.get("step_id") for sr in session.get("step_results", []) if sr.get("step_id")]
+    # Upgrade old templates so the new qc_mapping code path always runs
+    if report_template:
+        report_template = _normalize_template(report_template)
+
+    if _is_new_template_schema(report_template):
+        # ---- New template-driven path ----
+        step_ids = [sr.get("step_id") for sr in step_results if sr.get("step_id")]
         step_defs = {}
         if step_ids:
             step_docs = await db.verification_steps.find(
-                {"id": {"$in": step_ids}}, {"_id": 0, "id": 1, "report_mapping": 1}
-            ).to_list(200)
+                {"id": {"$in": step_ids}},
+                {"_id": 0, "id": 1, "cv_task": 1, "qc_mapping": 1, "qc_mappings": 1}
+            ).to_list(500)
             step_defs = {s["id"]: s for s in step_docs}
 
-        unmatched_remarks = []
-        step_results = session.get("step_results", [])
+        sections = _build_qc_sections_new(report_template, session, step_results, step_defs, session_field_mappings)
 
-        for sr in step_results:
-            step_name = sr.get("step_name", "")
-            status = sr.get("status", "pending")
-            ai_analysis = sr.get("ai_analysis") or {}
-            ocr_text = sr.get("ocr_text") if sr.get("ocr_corrected") else sr.get("ocr_text")
-
-            # Check for report_mapping on the step definition
-            step_def = step_defs.get(sr.get("step_id"), {})
-            mapping = step_def.get("report_mapping")
-
-            if mapping and mapping.get("section") in template_sections:
-                section_key = mapping["section"]
-                row_idx = mapping.get("row_index", 0)
-                section_rows = template_sections[section_key]
-                if row_idx < len(section_rows):
-                    target = section_rows[row_idx]
-                    obs_type = target.get("observationType", "symbol")
-                    obs_val = _get_observation_value(status, ai_analysis, ocr_text, obs_type)
-                    existing = target["observation"]
-                    _SYMBOLS = {"○", "×", "⊗", "/"}
-                    obs_str = str(obs_val)
-                    is_new_symbol = obs_str in _SYMBOLS
-                    is_existing_symbol = existing in _SYMBOLS or not existing
-                    if not existing:
-                        target["observation"] = obs_str
-                    elif not is_new_symbol and is_existing_symbol:
-                        target["observation"] = obs_str
-                    elif is_new_symbol and not is_existing_symbol:
-                        pass
-                    else:
-                        if obs_str not in existing:
-                            target["observation"] += f", {obs_str}"
-            else:
-                # Fall back to keyword-based categorization
-                matches = _categorize_step_to_sections(step_name, status, ai_analysis, ocr_text)
-                if not matches:
-                    obs = "○" if status == "pass" else ("×" if status == "fail" else ("⊗" if status == "warning" else "/"))
-                    unmatched_remarks.append(f"{step_name}: {obs}")
-                else:
-                    _SYMBOLS = {"○", "×", "⊗", "/"}
-                    for section, idx, check_point, observation in matches:
-                        if section in template_sections and idx < len(template_sections[section]):
-                            target = template_sections[section][idx]
-                            existing = target["observation"]
-                            obs_str = str(observation)
-                            is_new_symbol = obs_str in _SYMBOLS
-                            is_existing_symbol = existing in _SYMBOLS or not existing
-                            if not existing:
-                                target["observation"] = obs_str
-                            elif not is_new_symbol and is_existing_symbol:
-                                target["observation"] = obs_str
-                            elif is_new_symbol and not is_existing_symbol:
-                                pass
-                            else:
-                                if obs_str not in existing:
-                                    target["observation"] += f", {obs_str}"
-
-        if unmatched_remarks:
-            general_details["additional_remarks"] = "; ".join(unmatched_remarks)
+        # If a saved report exists, overlay it:
+        # - keep saved general_details (engineer may have filled them in)
+        # - keep saved remarks and manually-entered observations for non-step_result rows
+        # - always use freshly computed observation for step_result rows
+        if existing_report:
+            saved_gd = existing_report.get("general_details") or {}
+            merged_gd = {**general_details, **{k: v for k, v in saved_gd.items() if v}}
+            general_details = merged_gd
+            saved_sections = existing_report.get("sections") or {}
+            for sec_key, fresh_rows in sections.items():
+                saved_rows = saved_sections.get(sec_key, [])
+                for i, fresh_row in enumerate(fresh_rows):
+                    saved_row = saved_rows[i] if i < len(saved_rows) else {}
+                    # Always keep remarks from saved
+                    if saved_row.get("remarks"):
+                        fresh_row["remarks"] = saved_row["remarks"]
+                    # For non-step_result rows keep saved observation if engineer filled it
+                    if fresh_row.get("source") != "step_result" and saved_row.get("observation"):
+                        fresh_row["observation"] = saved_row["observation"]
 
         report_data = {
             "general_details": general_details,
             "report_title": report_title,
-            "report_template": used_template,
+            "report_template": report_template,
+            "sections": sections,
+            "extraction_done": False,
+            "previously_saved": bool(existing_report),
+        }
+
+        # Merge any previously completed extraction
+        existing_extracted = session.get("custom_qc_extracted")
+        if existing_extracted and existing_extracted.get("status") not in ("error", "skipped"):
+            _merge_new_extraction(report_data, existing_extracted, report_template)
+            report_data["extraction_done"] = True
+        elif existing_extracted:
+            report_data["extraction_done"] = True
+        else:
+            background_tasks.add_task(_extract_details_for_qc_report, test_id)
+
+    elif report_template and report_template.get("sections"):
+        # ---- Old template format (rows have no 'id'/'source') — keyword fallback ----
+        template_sections = {}
+        for section_def in report_template["sections"]:
+            key = section_def["key"]
+            rows = []
+            for idx, row_def in enumerate(section_def.get("rows", [])):
+                rows.append({
+                    "index": idx,
+                    "check_point": row_def.get("particulars", row_def.get("label", "")),
+                    "observation": "",
+                    "remarks": "",
+                    "observationType": row_def.get("observationType", "symbol"),
+                })
+            template_sections[key] = rows
+
+        step_ids = [sr.get("step_id") for sr in step_results if sr.get("step_id")]
+        step_defs_legacy = {}
+        if step_ids:
+            step_docs = await db.verification_steps.find(
+                {"id": {"$in": step_ids}}, {"_id": 0, "id": 1, "report_mapping": 1}
+            ).to_list(500)
+            step_defs_legacy = {s["id"]: s for s in step_docs}
+
+        _SYMBOLS = {"○", "×", "⊗", "/"}
+
+        def _write_to_row(target, obs_str):
+            existing = target["observation"]
+            is_new_sym = obs_str in _SYMBOLS
+            is_exist_sym = existing in _SYMBOLS or not existing
+            if not existing:
+                target["observation"] = obs_str
+            elif not is_new_sym and is_exist_sym:
+                target["observation"] = obs_str
+            elif is_new_sym and not is_exist_sym:
+                pass
+            else:
+                if obs_str not in existing:
+                    target["observation"] += f", {obs_str}"
+
+        for sr in step_results:
+            sname = sr.get("step_name", "")
+            status = sr.get("status", "pending")
+            ai = sr.get("ai_analysis") or {}
+            ocr = sr.get("ocr_text")
+            step_def = step_defs_legacy.get(sr.get("step_id"), {})
+            mapping = step_def.get("report_mapping")
+            if mapping and mapping.get("section") in template_sections:
+                sec = mapping["section"]
+                idx = mapping.get("row_index", 0)
+                rows = template_sections[sec]
+                if idx < len(rows):
+                    obs = _get_observation_value(status, ai, ocr, rows[idx].get("observationType", "symbol"))
+                    _write_to_row(rows[idx], str(obs))
+            else:
+                for sec, idx, _cp, obs in _categorize_step_to_sections(sname, status, ai, ocr):
+                    if sec in template_sections and idx < len(template_sections[sec]):
+                        _write_to_row(template_sections[sec][idx], str(obs))
+
+        report_data = {
+            "general_details": general_details,
+            "report_title": report_title,
+            "report_template": report_template,
             "sections": template_sections,
             "extraction_done": False,
         }
-    else:
-        # Legacy path: result is a tuple of (mechanical, electrical, technical, packing)
-        mechanical, electrical, technical, packing = result
+        existing_extracted = session.get("custom_qc_extracted")
+        if existing_extracted:
+            if existing_extracted.get("status") not in ("error", "skipped"):
+                _merge_extracted_into_report(report_data, existing_extracted)
+            report_data["extraction_done"] = True
+        else:
+            background_tasks.add_task(_extract_details_for_qc_report, test_id)
 
-        # Auto-fill Channel from session sensor_count
+    else:
+        # ---- Legacy hardcoded path (no template at all) ----
+        mechanical, electrical, technical, packing = _build_empty_report_sections()
         sensor_count = session.get("sensor_count", 1)
         try:
             sc = int(sensor_count)
@@ -4908,50 +5303,35 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             sc = 1
         technical[0]["observation"] = "Dual" if sc >= 2 else "Single"
 
-        unmatched_remarks = []
+        _SYMBOLS = {"○", "×", "⊗", "/"}
 
-        step_results = session.get("step_results", [])
-        for sr in step_results:
-            step_name = sr.get("step_name", "")
-            status = sr.get("status", "pending")
-            ai_analysis = sr.get("ai_analysis") or {}
-            ocr_text = sr.get("ocr_text") if sr.get("ocr_corrected") else sr.get("ocr_text")
-
-            matches = _categorize_step_to_sections(step_name, status, ai_analysis, ocr_text)
-
-            if not matches:
-                obs = "○" if status == "pass" else ("×" if status == "fail" else ("⊗" if status == "warning" else "/"))
-                unmatched_remarks.append(f"{step_name}: {obs}")
+        def _write_legacy(target, obs_str):
+            existing = target["observation"]
+            is_new_sym = obs_str in _SYMBOLS
+            is_exist_sym = existing in _SYMBOLS or not existing
+            if not existing:
+                target["observation"] = obs_str
+            elif not is_new_sym and is_exist_sym:
+                target["observation"] = obs_str
+            elif is_new_sym and not is_exist_sym:
+                pass
             else:
-                _SYMBOLS = {"○", "×", "⊗", "/"}
-                for section, idx, check_point, observation in matches:
-                    target = None
-                    if section == "mechanical" and idx < len(mechanical):
-                        target = mechanical[idx]
-                    elif section == "electrical" and idx < len(electrical):
-                        target = electrical[idx]
-                    elif section == "technical" and idx < len(technical):
-                        target = technical[idx]
-                    elif section == "packing" and idx < len(packing):
-                        target = packing[idx]
-                    if target is None:
-                        continue
-                    existing = target["observation"]
-                    obs_str = str(observation)
-                    is_new_symbol = obs_str in _SYMBOLS
-                    is_existing_symbol = existing in _SYMBOLS or not existing
-                    if not existing:
-                        target["observation"] = obs_str
-                    elif not is_new_symbol and is_existing_symbol:
-                        target["observation"] = obs_str
-                    elif is_new_symbol and not is_existing_symbol:
-                        pass
-                    else:
-                        if obs_str not in existing:
-                            target["observation"] += f", {obs_str}"
+                if obs_str not in existing:
+                    target["observation"] += f", {obs_str}"
 
-        if unmatched_remarks:
-            general_details["additional_remarks"] = "; ".join(unmatched_remarks)
+        for sr in step_results:
+            sname = sr.get("step_name", "")
+            status = sr.get("status", "pending")
+            ai = sr.get("ai_analysis") or {}
+            ocr = sr.get("ocr_text")
+            for sec, idx, _cp, obs in _categorize_step_to_sections(sname, status, ai, ocr):
+                tgt = None
+                if sec == "mechanical" and idx < len(mechanical): tgt = mechanical[idx]
+                elif sec == "electrical" and idx < len(electrical): tgt = electrical[idx]
+                elif sec == "technical" and idx < len(technical): tgt = technical[idx]
+                elif sec == "packing" and idx < len(packing): tgt = packing[idx]
+                if tgt:
+                    _write_legacy(tgt, str(obs))
 
         report_data = {
             "general_details": general_details,
@@ -4961,103 +5341,196 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             "packing": packing,
             "extraction_done": False,
         }
-
-    # If extraction was already completed, merge extracted values into report and skip re-extraction
-    existing_extracted = session.get("custom_qc_extracted")
-    if existing_extracted:
-        if existing_extracted.get("status") not in ("error", "skipped"):
-            _merge_extracted_into_report(report_data, existing_extracted)
-        report_data["extraction_done"] = True
-    else:
-        background_tasks.add_task(_extract_details_for_qc_report, test_id, session)
+        existing_extracted = session.get("custom_qc_extracted")
+        if existing_extracted:
+            if existing_extracted.get("status") not in ("error", "skipped"):
+                _merge_extracted_into_report(report_data, existing_extracted)
+            report_data["extraction_done"] = True
+        else:
+            background_tasks.add_task(_extract_details_for_qc_report, test_id)
 
     return report_data
 
 
-async def _extract_details_for_qc_report(test_id: str, session: dict):
+def _merge_new_extraction(report_data: dict, extracted: dict, template: dict):
+    """Merge new-format extracted data ({ sec__row__step: {key: val} }) into report sections."""
+    sections = report_data.get("sections", {})
+    sep_map = {}  # (sec_key, row_id) -> separator
+    for sec in template.get("sections", []):
+        for row_def in sec.get("rows", []):
+            sep_map[(sec["key"], row_def["id"])] = row_def.get("separator", ", ")
+
+    # Group values by (section_key, row_id)
+    grouped = {}
+    for store_key, values in extracted.items():
+        if not isinstance(values, dict) or values.get("error"):
+            continue
+        parts = store_key.split("__")
+        if len(parts) < 2:
+            continue
+        sec_key, row_id = parts[0], parts[1]
+        extraction_key = values.get("_extraction_key")
+        val = values.get(extraction_key) if extraction_key else None
+        if val is None:
+            # Try any non-meta value
+            val = next((str(v) for k, v in values.items() if k != "_extraction_key" and v), None)
+        if val:
+            grouped.setdefault((sec_key, row_id), []).append(str(val))
+
+    for (sec_key, row_id), vals in grouped.items():
+        rows = sections.get(sec_key, [])
+        target = next((r for r in rows if r.get("id") == row_id), None)
+        if target and not target.get("observation"):
+            sep = sep_map.get((sec_key, row_id), ", ")
+            target["observation"] = sep.join(v for v in vals if v not in (target.get("observation") or "").split(sep))
+
+
+async def _extract_details_for_qc_report(test_id: str):
+    """Background task: for each empty text row in the QC template, send a targeted
+    Gemini prompt using the row's extractionKey to get a clean, focused value."""
     import json as _json
     try:
         from google import genai as google_genai
 
         api_key = os.environ.get('GEMINI_API_KEY', '').strip()
         if not api_key or len(api_key) < 30:
-            logger.warning("[CustomQC] Gemini API key not configured or invalid, skipping extraction")
+            logger.warning("[CustomQC] Gemini API key not configured, skipping extraction")
             await db.test_sessions.update_one(
                 {"id": test_id},
                 {"$set": {"custom_qc_extracted": {"status": "skipped", "reason": "Gemini API key not configured"}}}
             )
             return
 
-        genai_client = google_genai.Client(api_key=api_key)
+        session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+        if not session:
+            return
 
-        extracted = {}
+        # Load template
+        report_template = None
+        product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1})
+        if product and product.get("product_type_id"):
+            pt = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0, "report_template": 1})
+            if pt:
+                report_template = pt.get("report_template")
+
         step_results = session.get("step_results", [])
+        step_ids = [sr.get("step_id") for sr in step_results if sr.get("step_id")]
+        step_defs = {}
+        if step_ids:
+            step_docs = await db.verification_steps.find(
+                {"id": {"$in": step_ids}}, {"_id": 0, "id": 1, "qc_mapping": 1, "qc_mappings": 1}
+            ).to_list(500)
+            step_defs = {s["id"]: s for s in step_docs}
 
+        # Normalize template so old-schema rows get ids/source
+        if report_template:
+            report_template = _normalize_template(report_template)
+
+        # Build lookup: (section_key, row_id) -> list of step_results with images
+        row_to_steps = {}
         for sr in step_results:
-            image_b64 = sr.get("captured_image_base64")
-            if not image_b64:
+            if not sr.get("captured_image_base64"):
                 continue
-
-            step_name = sr.get("step_name", "")
-            name_lower = step_name.lower()
-
-            prompt = None
-            extract_key = None
-
-            if any(kw in name_lower for kw in ("controller", "sensor", "tag", "plate", "label", "serial")):
-                prompt = (
-                    "Extract the following from this image if visible: "
-                    "controller model/serial number, sensor serial number, tag plate number. "
-                    "Return JSON with keys: controller_number, sensor_number, tag_plate_number. "
-                    "If not visible, return null for that key."
-                )
-                extract_key = f"identifiers_{sr.get('step_id', step_name)}"
-            elif any(kw in name_lower for kw in ("pack", "finish", "clean", "kit")):
-                prompt = (
-                    "Assess the following from this image: "
-                    "visual finish quality, cleanliness, touch-up needed, sensor kit presence, sensor packing quality. "
-                    "Return JSON with keys: finish_quality, cleanliness, touch_up_needed, sensor_kit_present, packing_quality. "
-                    "Use descriptive observations for each."
-                )
-                extract_key = f"packing_{sr.get('step_id', step_name)}"
-
-            if not prompt or not extract_key:
+            step_def = step_defs.get(sr.get("step_id"), {})
+            qm = step_def.get("qc_mapping")
+            if not qm or not isinstance(qm, dict):
                 continue
+            key = (qm.get("section_key"), qm.get("row_id"))
+            if key[0] and key[1]:
+                row_to_steps.setdefault(key, []).append(sr)
 
-            try:
-                img_data = base64.b64decode(image_b64)
-                img_b64_str = image_b64 if isinstance(image_b64, str) else base64.b64encode(img_data).decode()
-                content_parts = [
-                    {"text": prompt},
-                    {"inline_data": {"mime_type": "image/jpeg", "data": img_b64_str}}
-                ]
-                response = genai_client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=[{"parts": content_parts}]
-                )
-                response_text = response.text.strip()
+        genai_client = google_genai.Client(api_key=api_key)
+        extracted = {}
 
-                cleaned = response_text
-                if "```json" in cleaned:
-                    cleaned = cleaned.split("```json")[1].split("```")[0]
-                elif "```" in cleaned:
-                    cleaned = cleaned.split("```")[1].split("```")[0]
+        if _is_new_template_schema(report_template):
+            # Build row label lookup from template
+            row_labels = {}
+            for section_def in report_template.get("sections", []):
+                for row_def in section_def.get("rows", []):
+                    row_labels[(section_def["key"], row_def["id"])] = row_def.get("label", row_def["id"])
 
-                result = _json.loads(cleaned)
-                extracted[extract_key] = result
-                logger.info(f"[CustomQC] Extracted from step '{step_name}': {list(result.keys())}")
-            except Exception as e:
-                logger.warning(f"[CustomQC] Extraction failed for step '{step_name}': {e}")
-                extracted[extract_key] = {"error": str(e)}
+            # Drive extraction from steps: each step that has extraction_key in its qc_mapping
+            for step_id, step_def in step_defs.items():
+                qm = step_def.get("qc_mapping")
+                if not qm or not isinstance(qm, dict):
+                    continue
+                extraction_key = qm.get("extraction_key")
+                if not extraction_key:
+                    continue
+                sec_key = qm.get("section_key")
+                row_id = qm.get("row_id")
+                if not sec_key or not row_id:
+                    continue
+                label = row_labels.get((sec_key, row_id), row_id)
+                # Only process step_results that belong to this specific step
+                sr_for_step = [sr for sr in row_to_steps.get((sec_key, row_id), []) if sr.get("step_id") == step_id]
+
+                for sr in sr_for_step:
+                    store_key = f"{sec_key}__{row_id}__{sr.get('step_id', 'unknown')}"
+                    prompt = (
+                        f"Extract the '{label}' from this image.\n"
+                        f"Return JSON with exactly one key: {{\"{extraction_key}\": \"<value>\"}}.\n"
+                        f"Return only the value as a plain string (no booleans, no descriptions).\n"
+                        f"If not visible or unreadable, return {{\"{extraction_key}\": null}}."
+                    )
+                    try:
+                        img_b64 = sr["captured_image_base64"]
+                        content_parts = [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}}
+                        ]
+                        response = genai_client.models.generate_content(
+                            model=GEMINI_MODEL,
+                            contents=[{"parts": content_parts}]
+                        )
+                        raw = response.text.strip()
+                        if "```json" in raw:
+                            raw = raw.split("```json")[1].split("```")[0]
+                        elif "```" in raw:
+                            raw = raw.split("```")[1].split("```")[0]
+                        result = _json.loads(raw)
+                        result["_extraction_key"] = extraction_key
+                        extracted[store_key] = result
+                        logger.info(f"[CustomQC] Extracted '{label}' for row {row_id}: {result.get(extraction_key)}")
+                    except Exception as e:
+                        logger.warning(f"[CustomQC] Extraction failed for step '{step_id}' row '{row_id}': {e}")
+                        extracted[store_key] = {"error": str(e), "_extraction_key": extraction_key}
+        else:
+            # Legacy extraction for old-format templates
+            for sr in step_results:
+                image_b64 = sr.get("captured_image_base64")
+                if not image_b64:
+                    continue
+                name_lower = sr.get("step_name", "").lower()
+                prompt = extract_key = None
+                if any(kw in name_lower for kw in ("controller", "sensor", "tag", "plate", "label", "serial")):
+                    prompt = ("Extract controller model/serial number, sensor serial number, tag plate number. "
+                              "Return JSON: {controller_number, sensor_number, tag_plate_number}. Null if not visible.")
+                    extract_key = f"identifiers_{sr.get('step_id', name_lower)}"
+                elif any(kw in name_lower for kw in ("pack", "finish", "clean", "kit")):
+                    prompt = ("Assess: visual finish quality, cleanliness, touch-up needed, sensor kit presence, packing quality. "
+                              "Return JSON: {finish_quality, cleanliness, touch_up_needed, sensor_kit_present, packing_quality}.")
+                    extract_key = f"packing_{sr.get('step_id', name_lower)}"
+                if not prompt:
+                    continue
+                try:
+                    content_parts = [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": image_b64}}]
+                    response = genai_client.models.generate_content(model=GEMINI_MODEL, contents=[{"parts": content_parts}])
+                    raw = response.text.strip()
+                    if "```json" in raw: raw = raw.split("```json")[1].split("```")[0]
+                    elif "```" in raw: raw = raw.split("```")[1].split("```")[0]
+                    extracted[extract_key] = _json.loads(raw)
+                except Exception as e:
+                    extracted[extract_key] = {"error": str(e)}
 
         await db.test_sessions.update_one(
             {"id": test_id},
             {"$set": {"custom_qc_extracted": extracted}}
         )
-        logger.info(f"[CustomQC] Extraction complete for test {test_id[:8]}, {len(extracted)} items extracted")
+        logger.info(f"[CustomQC] Extraction complete for {test_id[:8]}, {len(extracted)} entries")
 
     except Exception as e:
-        logger.error(f"[CustomQC] Background extraction failed for test {test_id[:8]}: {e}")
+        logger.error(f"[CustomQC] Background extraction failed for {test_id[:8]}: {e}")
         await db.test_sessions.update_one(
             {"id": test_id},
             {"$set": {"custom_qc_extracted": {"status": "error", "reason": str(e)}}}
@@ -5066,30 +5539,71 @@ async def _extract_details_for_qc_report(test_id: str, session: dict):
 
 @api_router.get("/tests/{test_id}/custom-qc-report/extraction-status")
 async def get_extraction_status(test_id: str, user: dict = Depends(get_current_user)):
-    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0, "custom_qc_extracted": 1})
-    extracted = session.get("custom_qc_extracted") if session else None
+    session = await db.test_sessions.find_one(
+        {"id": test_id}, {"_id": 0, "custom_qc_extracted": 1, "product_id": 1}
+    )
+    extracted = (session or {}).get("custom_qc_extracted")
     if not extracted:
         return {"status": "extracting", "extracted_data": None}
-    # Skipped or errored extractions count as "complete" (no point re-polling)
     if extracted.get("status") in ("skipped", "error"):
         return {"status": "complete", "extracted_data": None}
-    merged = {"mechanical": {}, "packing": {}}
-    for key, values in extracted.items():
-        if not isinstance(values, dict) or values.get("error"):
-            continue
-        if key.startswith("identifiers_"):
-            if values.get("controller_number"):
-                merged["mechanical"][1] = values["controller_number"]
-            if values.get("sensor_number"):
-                merged["mechanical"][2] = values["sensor_number"]
-            if values.get("tag_plate_number"):
-                merged["mechanical"][3] = values["tag_plate_number"]
-        elif key.startswith("packing_"):
-            field_map = {"finish_quality": 0, "cleanliness": 1, "touch_up_needed": 2, "sensor_kit_present": 3, "packing_quality": 4}
-            for field, idx in field_map.items():
-                if values.get(field):
-                    merged["packing"][idx] = str(values[field])
-    return {"status": "complete", "extracted_data": merged}
+
+    # Detect format: new keys contain "__", legacy use "identifiers_" / "packing_" prefixes
+    is_new_format = any("__" in k for k in extracted if not k.startswith("_"))
+
+    if is_new_format:
+        # Load template for separator info
+        report_template = None
+        product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1})
+        if product and product.get("product_type_id"):
+            pt = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0, "report_template": 1})
+            if pt:
+                report_template = pt.get("report_template")
+
+        sep_map = {}
+        if report_template:
+            for sec in report_template.get("sections", []):
+                for row_def in sec.get("rows", []):
+                    sep_map[(sec["key"], row_def["id"])] = row_def.get("separator", ", ")
+
+        grouped = {}
+        for store_key, values in extracted.items():
+            if store_key.startswith("_") or not isinstance(values, dict) or values.get("error"):
+                continue
+            parts = store_key.split("__")
+            if len(parts) < 2:
+                continue
+            sec_key, row_id = parts[0], parts[1]
+            extraction_key = values.get("_extraction_key")
+            val = values.get(extraction_key) if extraction_key else None
+            if val is None:
+                val = next((str(v) for k, v in values.items() if k != "_extraction_key" and v and str(v).lower() not in ("true", "false", "null", "none")), None)
+            if val:
+                grouped.setdefault((sec_key, row_id), []).append(str(val))
+
+        merged = {}
+        for (sec_key, row_id), vals in grouped.items():
+            sep = sep_map.get((sec_key, row_id), ", ")
+            unique_vals = list(dict.fromkeys(vals))  # preserve order, deduplicate
+            merged.setdefault(sec_key, {})[row_id] = sep.join(unique_vals)
+
+        return {"status": "complete", "extracted_data": merged}
+
+    else:
+        # Legacy format
+        merged = {"mechanical": {}, "packing": {}}
+        for key, values in extracted.items():
+            if not isinstance(values, dict) or values.get("error"):
+                continue
+            if key.startswith("identifiers_"):
+                if values.get("controller_number"): merged["mechanical"][1] = values["controller_number"]
+                if values.get("sensor_number"): merged["mechanical"][2] = values["sensor_number"]
+                if values.get("tag_plate_number"): merged["mechanical"][3] = values["tag_plate_number"]
+            elif key.startswith("packing_"):
+                for field, idx in {"finish_quality": 0, "cleanliness": 1, "touch_up_needed": 2, "sensor_kit_present": 3, "packing_quality": 4}.items():
+                    if values.get(field):
+                        merged["packing"][idx] = str(values[field])
+        return {"status": "complete", "extracted_data": merged}
 
 
 @api_router.post("/tests/{test_id}/custom-qc-report/save")

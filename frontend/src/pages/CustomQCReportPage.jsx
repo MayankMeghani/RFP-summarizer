@@ -101,14 +101,7 @@ export default function CustomQCReportPage() {
   const [saved, setSaved] = useState(false);
   const [extractionStatus, setExtractionStatus] = useState("idle");
 
-  const [generalDetails, setGeneralDetails] = useState({
-    qcEngineer: "",
-    dateOfInspection: "",
-    customerName: "",
-    customerPOWO: "",
-    aslSONo: "",
-    enclosureSerialNo: "",
-  });
+  const [generalDetails, setGeneralDetails] = useState({});
 
   const [sections, setSections] = useState(INITIAL_SECTIONS);
   const [reportTitle, setReportTitle] = useState("Water Analyser System Inspection Report");
@@ -124,13 +117,21 @@ export default function CustomQCReportPage() {
       Object.entries(merged).forEach(([k, s]) => {
         if (s.backendKey) backendKeyToSection[s.backendKey] = k;
       });
-      Object.entries(extracted).forEach(([backendKey, indexMap]) => {
+      Object.entries(extracted).forEach(([backendKey, rowMap]) => {
         const sectionKey = backendKeyToSection[backendKey];
-        if (!sectionKey || !merged[sectionKey] || typeof indexMap !== "object") return;
-        Object.entries(indexMap).forEach(([idxStr, value]) => {
-          const idx = parseInt(idxStr, 10);
-          if (!isNaN(idx) && idx < merged[sectionKey].rows.length && !merged[sectionKey].rows[idx].observation) {
-            merged[sectionKey].rows[idx].observation = value;
+        if (!sectionKey || !merged[sectionKey] || typeof rowMap !== "object") return;
+        // New format: { row_id: value }
+        // Legacy format: { index: value } (numeric keys)
+        Object.entries(rowMap).forEach(([rowKeyStr, value]) => {
+          const rows = merged[sectionKey].rows;
+          const idx = parseInt(rowKeyStr, 10);
+          if (!isNaN(idx) && idx < rows.length) {
+            // Legacy: numeric index
+            if (!rows[idx].observation) rows[idx].observation = value;
+          } else {
+            // New: match by rowId
+            const target = rows.find((r) => r.rowId === rowKeyStr);
+            if (target && !target.observation) target.observation = value;
           }
         });
       });
@@ -203,8 +204,12 @@ export default function CustomQCReportPage() {
         backendKey: sectionDef.key,
         rows: (apiSections[sectionDef.key] || []).map((row, idx) => ({
           sr: idx + 1,
-          particulars: row.check_point || sectionDef.rows?.[idx]?.particulars || "",
+          rowId: row.id || null,                          // row_id for new-schema extraction matching
+          particulars: row.check_point || sectionDef.rows?.[idx]?.label || sectionDef.rows?.[idx]?.particulars || "",
           observationType: row.observationType || sectionDef.rows?.[idx]?.observationType || "symbol",
+          source: row.source || sectionDef.rows?.[idx]?.source || "step_result",
+          required: Boolean(row.required ?? sectionDef.rows?.[idx]?.required),
+          configured: row.configured !== undefined ? row.configured : true,
           observation: row.observation || "",
           remarks: row.remarks || "",
         })),
@@ -225,15 +230,7 @@ export default function CustomQCReportPage() {
         const data = response.data;
 
         if (data.general_details) {
-          setGeneralDetails((prev) => ({
-            ...prev,
-            qcEngineer: data.general_details.qc_engineer || prev.qcEngineer,
-            dateOfInspection: data.general_details.date_of_inspection?.split("T")[0] || prev.dateOfInspection,
-            customerName: data.general_details.customer_name || prev.customerName,
-            customerPOWO: data.general_details.customer_po_wo || prev.customerPOWO,
-            aslSONo: data.general_details.asl_so_no || prev.aslSONo,
-            enclosureSerialNo: data.general_details.enclosure_serial_no || prev.enclosureSerialNo,
-          }));
+          setGeneralDetails(data.general_details);
         }
 
         // Set report title if provided
@@ -293,14 +290,7 @@ export default function CustomQCReportPage() {
 
   const buildBackendPayload = () => {
     const payload = {
-      general_details: {
-        qc_engineer: generalDetails.qcEngineer,
-        date_of_inspection: generalDetails.dateOfInspection,
-        customer_name: generalDetails.customerName,
-        customer_po_wo: generalDetails.customerPOWO,
-        asl_so_no: generalDetails.aslSONo,
-        enclosure_serial_no: generalDetails.enclosureSerialNo,
-      },
+      general_details: generalDetails,
     };
 
     if (reportTemplate) {
@@ -394,24 +384,31 @@ export default function CustomQCReportPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[60px]">SR. NO.</TableHead>
-                <TableHead className="w-[250px]">PARTICULARS</TableHead>
-                <TableHead>OBSERVATION</TableHead>
-                <TableHead>REMARKS</TableHead>
+                <TableHead className="w-[50px]">SR. NO.</TableHead>
+                <TableHead className="w-[280px]">PARTICULARS</TableHead>
+                <TableHead className="w-[40%]">OBSERVATION</TableHead>
+                <TableHead className="w-[30%]">REMARKS</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {section.rows.map((row, idx) => (
-                <TableRow key={`${sectionKey}-${idx}`}>
+              {section.rows.map((row, idx) => {
+                const isMissing = row.required && row.configured === false;
+                return (
+                <TableRow key={`${sectionKey}-${idx}`} className={isMissing ? "bg-amber-50" : ""}>
                   <TableCell className="font-medium">{row.sr}</TableCell>
-                  <TableCell>{row.particulars || <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-1.5">
+                      {row.particulars || <span className="text-muted-foreground">—</span>}
+                      {isMissing && <span className="text-xs text-amber-600 font-medium">• not configured</span>}
+                    </div>
+                  </TableCell>
                   <TableCell>
                     {["symbol", "packing", "touchup", "inclusion"].includes(row.observationType) ? (
                       <Select
                         value={row.observation}
                         onValueChange={(val) => updateSectionRow(sectionKey, idx, "observation", val)}
                       >
-                        <SelectTrigger className="w-[180px]">
+                        <SelectTrigger className="w-full min-w-[200px]">
                           <SelectValue placeholder="Select" />
                         </SelectTrigger>
                         <SelectContent>
@@ -431,7 +428,7 @@ export default function CustomQCReportPage() {
                         value={row.observation}
                         onChange={(e) => updateSectionRow(sectionKey, idx, "observation", e.target.value)}
                         placeholder="Enter value"
-                        className="w-[200px]"
+                        className="w-full min-w-[250px]"
                       />
                     )}
                   </TableCell>
@@ -440,11 +437,12 @@ export default function CustomQCReportPage() {
                       value={row.remarks}
                       onChange={(e) => updateSectionRow(sectionKey, idx, "remarks", e.target.value)}
                       placeholder="Remarks"
-                      className="w-[200px]"
+                      className="w-full min-w-[200px]"
                     />
                   </TableCell>
                 </TableRow>
-              ))}
+                );
+              })}
             </TableBody>
           </Table>
         </div>
@@ -493,58 +491,28 @@ export default function CustomQCReportPage() {
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="qcEngineer">QC Engineer</Label>
-              <Input
-                id="qcEngineer"
-                value={generalDetails.qcEngineer}
-                onChange={(e) => updateGeneralDetail("qcEngineer", e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="dateOfInspection">Date of Inspection</Label>
-              <Input
-                id="dateOfInspection"
-                type="date"
-                value={generalDetails.dateOfInspection}
-                onChange={(e) => updateGeneralDetail("dateOfInspection", e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="customerName">Customer Name <span className="text-red-500">*</span></Label>
-              <Input
-                id="customerName"
-                value={generalDetails.customerName}
-                onChange={(e) => updateGeneralDetail("customerName", e.target.value)}
-                placeholder="Enter customer name"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="customerPOWO">Customer PO / WO No & Date <span className="text-red-500">*</span></Label>
-              <Input
-                id="customerPOWO"
-                value={generalDetails.customerPOWO}
-                onChange={(e) => updateGeneralDetail("customerPOWO", e.target.value)}
-                placeholder="Enter PO / WO number & date"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="aslSONo">ASL SO No. & Date <span className="text-red-500">*</span></Label>
-              <Input
-                id="aslSONo"
-                value={generalDetails.aslSONo}
-                onChange={(e) => updateGeneralDetail("aslSONo", e.target.value)}
-                placeholder="Enter SO number & date"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="enclosureSerialNo">Enclosure Serial No.</Label>
-              <Input
-                id="enclosureSerialNo"
-                value={generalDetails.enclosureSerialNo}
-                onChange={(e) => updateGeneralDetail("enclosureSerialNo", e.target.value)}
-              />
-            </div>
+            {(reportTemplate?.general_detail_fields || [
+              { key: "qc_engineer",         label: "QC Engineer",                  required: false },
+              { key: "date_of_inspection",  label: "Date of Inspection",            required: false },
+              { key: "customer_name",       label: "Customer Name",                 required: true  },
+              { key: "customer_po_wo",      label: "Customer PO / WO No & Date",   required: true  },
+              { key: "asl_so_no",           label: "ASL SO No. & Date",             required: true  },
+              { key: "enclosure_serial_no", label: "Enclosure Serial No.",          required: false },
+            ]).map((field) => (
+              <div key={field.key} className="space-y-2">
+                <Label htmlFor={field.key}>
+                  {field.label}
+                  {field.required && <span className="text-red-500 ml-1">*</span>}
+                </Label>
+                <Input
+                  id={field.key}
+                  type={field.key === "date_of_inspection" ? "date" : "text"}
+                  value={generalDetails[field.key] ?? ""}
+                  onChange={(e) => updateGeneralDetail(field.key, e.target.value)}
+                  placeholder={field.required ? `Enter ${field.label.toLowerCase()}` : ""}
+                />
+              </div>
+            ))}
           </div>
         </CardContent>
       </Card>
@@ -553,13 +521,14 @@ export default function CustomQCReportPage() {
 
       <Card className="bg-muted/50">
         <CardContent className="py-4">
-          <p className="text-sm text-muted-foreground">
-            <span className="font-medium">Legend:</span>{" "}
-            <span className="mx-2">{"○"} : No Defect</span>
-            <span className="mx-2">{"×"} : Defect found</span>
-            <span className="mx-2">{"⊗"} : The defect is rectified</span>
-            <span className="mx-2">/ : Not Applicable</span>
-          </p>
+          <p className="text-sm font-medium mb-2">Legend</p>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <span className="flex items-center gap-1.5"><span className="text-green-700 font-semibold">○</span> No Defect (Pass)</span>
+            <span className="flex items-center gap-1.5"><span className="text-red-700 font-semibold">×</span> Defect Found (Fail)</span>
+            <span className="flex items-center gap-1.5"><span className="text-yellow-700 font-semibold">△</span> Warning / Needs Review</span>
+            <span className="flex items-center gap-1.5"><span className="font-semibold">⊗</span> Defect Rectified</span>
+            <span className="flex items-center gap-1.5"><span className="font-semibold">/</span> Not Applicable</span>
+          </div>
         </CardContent>
       </Card>
 

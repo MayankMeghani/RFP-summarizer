@@ -10,7 +10,6 @@ import { Textarea } from "../components/ui/textarea";
 import { Badge } from "../components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { Switch } from "../components/ui/switch";
 import {
   Plus,
@@ -28,7 +27,8 @@ import {
   ChevronDown,
   ChevronUp,
   X,
-  Hash
+  Hash,
+
 } from "lucide-react";
 
 const ICON_OPTIONS = [
@@ -45,6 +45,56 @@ const getIconComponent = (iconName) => {
   return iconOption ? iconOption.icon : Layers;
 };
 
+const normalizeTemplateRow = (row, sectionKey, idx) => ({
+  id: row.id || `${sectionKey}_r${String(idx + 1).padStart(2, "0")}`,
+  label: row.label || row.particulars || "",
+  observationType: row.observationType || "symbol",
+  source: row.source || "step_result",
+  required: Boolean(row.required),
+  separator: row.separator !== undefined ? row.separator : ", ",
+  session_field: row.session_field || "",
+  static_value: row.static_value || "",
+});
+
+const DEFAULT_GENERAL_FIELDS = [
+  { key: "qc_engineer",         label: "Quality Control Engineer", required: false },
+  { key: "date_of_inspection",  label: "Date of Inspection",       required: false },
+  { key: "customer_name",       label: "Customer Name",            required: true  },
+  { key: "customer_po_wo",      label: "Customer PO / WO No & Date", required: true },
+  { key: "asl_so_no",           label: "ASL SO No. & Date",        required: true  },
+  { key: "enclosure_serial_no", label: "Enclosure Serial No.",     required: false },
+];
+
+// Keys auto-filled from session — shown as read-only hint in UI
+const AUTO_FILL_KEYS = {
+  qc_engineer:         "engineer name",
+  date_of_inspection:  "inspection date",
+  enclosure_serial_no: "serial number",
+};
+
+const makeNewRow = (sectionKey, existingRows) => ({
+  id: `${sectionKey}_r${String(existingRows.length + 1).padStart(2, "0")}`,
+  label: "",
+  observationType: "symbol",
+  source: "step_result",
+  required: false,
+  separator: ", ",
+  session_field: "",
+  static_value: "",
+});
+
+const normalizeTemplate = (template) => {
+  if (!template) return null;
+  return {
+    ...template,
+    general_detail_fields: template.general_detail_fields || DEFAULT_GENERAL_FIELDS,
+    sections: (template.sections || []).map((section) => ({
+      ...section,
+      rows: (section.rows || []).map((row, idx) => normalizeTemplateRow(row, section.key, idx)),
+    })),
+  };
+};
+
 export default function ProductTypesPage() {
   const { token } = useAuth();
   const [productTypes, setProductTypes] = useState([]);
@@ -52,7 +102,7 @@ export default function ProductTypesPage() {
   const [showDialog, setShowDialog] = useState(false);
   const [editingType, setEditingType] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  
+
   const [formData, setFormData] = useState({
     name: "",
     code: "",
@@ -64,12 +114,12 @@ export default function ProductTypesPage() {
     default_power_options: ["24W DC", "230W AC"],
     default_test_input_fields: [],
     default_phases: ["phase_1", "phase_2", "phase_3"],
+    has_qc_report: false,
     report_template: null,
   });
   const [showReportTemplate, setShowReportTemplate] = useState(false);
   const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
   const [newFieldOption, setNewFieldOption] = useState("");
-
   const [newSensor, setNewSensor] = useState("");
   const [newPower, setNewPower] = useState("");
 
@@ -100,11 +150,12 @@ export default function ProductTypesPage() {
         icon: type.icon,
         has_sensor_config: !!(type.default_sensor_options && type.default_sensor_options.length > 0),
         has_power_config: !!(type.default_power_options && type.default_power_options.length > 0),
+        has_qc_report: !!type.report_template,
         default_sensor_options: type.default_sensor_options || [1, 2, 3],
         default_power_options: type.default_power_options || ["24W DC", "230W AC"],
         default_test_input_fields: type.default_test_input_fields || [],
         default_phases: type.default_phases,
-        report_template: type.report_template || null,
+        report_template: normalizeTemplate(type.report_template),
       });
       setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
       setNewFieldOption("");
@@ -118,6 +169,7 @@ export default function ProductTypesPage() {
         icon: "droplets",
         has_sensor_config: false,
         has_power_config: false,
+        has_qc_report: false,
         default_sensor_options: [1, 2, 3],
         default_power_options: ["24W DC", "230W AC"],
         default_test_input_fields: [],
@@ -144,8 +196,12 @@ export default function ProductTypesPage() {
     if (formData.report_template) {
       for (const section of formData.report_template.sections || []) {
         for (const row of section.rows || []) {
-          if (!row.particulars?.trim()) {
-            toast.error(`Section "${section.title}" has a row with an empty check item name`);
+          if (!row.label?.trim()) {
+            toast.error(`Section "${section.title}" has a row with an empty label`);
+            return;
+          }
+          if (row.source === "static" && !row.static_value?.trim()) {
+            toast.error(`Row "${row.label}" in "${section.title}" needs a static value`);
             return;
           }
         }
@@ -154,9 +210,10 @@ export default function ProductTypesPage() {
 
     setSubmitting(true);
     try {
-      const { has_sensor_config, has_power_config, ...payload } = formData;
+      const { has_sensor_config, has_power_config, has_qc_report, ...payload } = formData;
       if (!has_sensor_config) payload.default_sensor_options = null;
       if (!has_power_config) payload.default_power_options = null;
+      if (!has_qc_report) payload.report_template = null;
       if (editingType) {
         await axios.put(`${API}/product-types/${editingType.id}`, payload, { headers });
         toast.success("Product type updated");
@@ -175,7 +232,6 @@ export default function ProductTypesPage() {
 
   const handleDelete = async (id) => {
     if (!window.confirm("Are you sure? Products using this type will be affected.")) return;
-    
     try {
       await axios.delete(`${API}/product-types/${id}`, { headers });
       toast.success("Product type deleted");
@@ -188,44 +244,46 @@ export default function ProductTypesPage() {
   const addSensorOption = () => {
     const num = parseInt(newSensor);
     if (!isNaN(num) && num > 0 && !formData.default_sensor_options.includes(num)) {
-      setFormData({
-        ...formData,
-        default_sensor_options: [...formData.default_sensor_options, num].sort((a, b) => a - b)
-      });
+      setFormData({ ...formData, default_sensor_options: [...formData.default_sensor_options, num].sort((a, b) => a - b) });
       setNewSensor("");
     }
   };
 
   const removeSensorOption = (sensor) => {
     if (formData.default_sensor_options.length > 1) {
-      setFormData({
-        ...formData,
-        default_sensor_options: formData.default_sensor_options.filter(s => s !== sensor)
-      });
+      setFormData({ ...formData, default_sensor_options: formData.default_sensor_options.filter(s => s !== sensor) });
     }
   };
 
   const addPowerOption = () => {
     if (newPower.trim() && !formData.default_power_options.includes(newPower.trim())) {
-      setFormData({
-        ...formData,
-        default_power_options: [...formData.default_power_options, newPower.trim()]
-      });
+      setFormData({ ...formData, default_power_options: [...formData.default_power_options, newPower.trim()] });
       setNewPower("");
     }
   };
 
   const removePowerOption = (power) => {
     if (formData.default_power_options.length > 1) {
-      setFormData({
-        ...formData,
-        default_power_options: formData.default_power_options.filter(p => p !== power)
-      });
+      setFormData({ ...formData, default_power_options: formData.default_power_options.filter(p => p !== power) });
     }
   };
 
-  const generateCode = (name) => {
-    return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const generateCode = (name) =>
+    name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+
+  const updateRow = (sIdx, rIdx, changes) => {
+    const updated = [...formData.report_template.sections];
+    const rows = [...updated[sIdx].rows];
+    rows[rIdx] = { ...rows[rIdx], ...changes };
+    updated[sIdx] = { ...updated[sIdx], rows };
+    setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
+  };
+
+  const removeRow = (sIdx, rIdx) => {
+    const updated = [...formData.report_template.sections];
+    const rows = updated[sIdx].rows.filter((_, i) => i !== rIdx);
+    updated[sIdx] = { ...updated[sIdx], rows };
+    setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
   };
 
   if (loading) {
@@ -243,7 +301,7 @@ export default function ProductTypesPage() {
           <h2 className="text-2xl font-bold tracking-tight">Product Types</h2>
           <p className="text-muted-foreground">Define product categories and their default configurations</p>
         </div>
-        
+
         <Dialog open={showDialog} onOpenChange={setShowDialog}>
           <DialogTrigger asChild>
             <Button onClick={() => handleOpenDialog()} data-testid="add-product-type-btn">
@@ -251,15 +309,16 @@ export default function ProductTypesPage() {
               Add Product Type
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[650px]">
+          <DialogContent className="sm:max-w-[860px]">
             <DialogHeader>
               <DialogTitle>{editingType ? "Edit Product Type" : "Add New Product Type"}</DialogTitle>
               <DialogDescription>
-                Define a product category with default sensor and power options
+                Define a product category with sensor, power, test input fields, and QC report template
               </DialogDescription>
             </DialogHeader>
-            
-            <div className="space-y-4 py-4 max-h-[60vh] overflow-y-auto">
+
+            <div className="space-y-4 py-4 max-h-[70vh] overflow-y-auto pr-1">
+              {/* Basic Info */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="name">Name</Label>
@@ -267,13 +326,13 @@ export default function ProductTypesPage() {
                     id="name"
                     placeholder="e.g., Water Analyzer"
                     value={formData.name}
-                    onChange={(e) => {
-                      setFormData({ 
-                        ...formData, 
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
                         name: e.target.value,
-                        code: editingType ? formData.code : generateCode(e.target.value)
-                      });
-                    }}
+                        code: editingType ? formData.code : generateCode(e.target.value),
+                      })
+                    }
                     data-testid="type-name-input"
                   />
                 </div>
@@ -325,16 +384,14 @@ export default function ProductTypesPage() {
                 </div>
               </div>
 
-              {/* Sensor Config Toggle */}
+              {/* Sensor Config */}
               <div className="flex items-center justify-between rounded-lg border p-3">
                 <div className="space-y-0.5">
                   <Label className="flex items-center gap-2">
                     <Hash className="w-4 h-4 text-blue-500" />
                     Sensor Count Config
                   </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Enable if products require sensor count selection at test time
-                  </p>
+                  <p className="text-xs text-muted-foreground">Enable if products require sensor count selection at test time</p>
                 </div>
                 <Switch
                   checked={formData.has_sensor_config}
@@ -353,7 +410,7 @@ export default function ProductTypesPage() {
                         className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
                         onClick={() => removeSensorOption(sensor)}
                       >
-                        {sensor} sensor{sensor > 1 ? 's' : ''} ×
+                        {sensor} sensor{sensor > 1 ? "s" : ""} ×
                       </Badge>
                     ))}
                   </div>
@@ -372,16 +429,14 @@ export default function ProductTypesPage() {
                 </div>
               )}
 
-              {/* Power Config Toggle */}
+              {/* Power Config */}
               <div className="flex items-center justify-between rounded-lg border p-3">
                 <div className="space-y-0.5">
                   <Label className="flex items-center gap-2">
                     <Zap className="w-4 h-4 text-amber-500" />
                     Power Supply Config
                   </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Enable if products require power supply selection at test time
-                  </p>
+                  <p className="text-xs text-muted-foreground">Enable if products require power supply selection at test time</p>
                 </div>
                 <Switch
                   checked={formData.has_power_config}
@@ -417,13 +472,13 @@ export default function ProductTypesPage() {
                 </div>
               )}
 
-              {/* Test Input Fields */}
+              {/* Session Fields */}
               <div className="space-y-3 border-t pt-4">
                 <Label className="flex items-center gap-2 text-sm font-semibold">
                   <FileText className="w-4 h-4 text-purple-500" />
                   Test Input Fields
                   <span className="text-xs text-muted-foreground font-normal">
-                    (QC engineer fills these when starting a test)
+                    Additional fields the engineer fills before starting each test
                   </span>
                 </Label>
 
@@ -433,14 +488,20 @@ export default function ProductTypesPage() {
                       <div key={idx} className="flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium truncate">{field.label}</p>
-                          <p className="text-xs text-muted-foreground font-mono">{field.key} · {field.type}{field.type === "select" && field.options?.length ? ` (${field.options.length} options)` : ""}{field.required ? " · required" : ""}</p>
+                          <p className="text-xs text-muted-foreground font-mono">
+                            {field.key} · {field.type}
+                            {field.type === "select" && field.options?.length ? ` (${field.options.length} options)` : ""}
+                            {field.required ? " · required" : ""}
+                          </p>
                         </div>
                         <Button
                           type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
-                          onClick={() => setFormData({
-                            ...formData,
-                            default_test_input_fields: formData.default_test_input_fields.filter((_, i) => i !== idx)
-                          })}
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              default_test_input_fields: formData.default_test_input_fields.filter((_, i) => i !== idx),
+                            })
+                          }
                         >
                           <X className="w-3 h-3" />
                         </Button>
@@ -540,14 +601,14 @@ export default function ProductTypesPage() {
                         toast.error("Select fields need at least 2 options");
                         return;
                       }
-                      const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+                      const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
                       if (formData.default_test_input_fields.some(f => f.key === key)) {
                         toast.error("A field with this label already exists");
                         return;
                       }
                       setFormData({
                         ...formData,
-                        default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }]
+                        default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }],
                       });
                       setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
                       setNewFieldOption("");
@@ -558,38 +619,49 @@ export default function ProductTypesPage() {
                 </div>
               </div>
 
-              <div className="space-y-2 border-t pt-4">
-                <div className="flex items-center justify-between">
+              {/* QC Report Toggle */}
+              <div className="flex items-center justify-between rounded-lg border p-3 border-t mt-2">
+                <div className="space-y-0.5">
                   <Label className="flex items-center gap-2">
-                    <FileText className="w-4 h-4" />
-                    Custom QC Report Template
+                    <FileText className="w-4 h-4 text-green-600" />
+                    Custom QC Report
                   </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Enable if this product type requires a QC inspection report
+                  </p>
+                </div>
+                <Switch
+                  checked={formData.has_qc_report}
+                  onCheckedChange={(checked) => {
+                    const update = { ...formData, has_qc_report: checked };
+                    if (checked && !formData.report_template) {
+                      update.report_template = {
+                        title: `${formData.name || "Product"} Inspection Report`,
+                        company: "AXIS SOLUTIONS LIMITED",
+                        general_detail_fields: DEFAULT_GENERAL_FIELDS,
+                        sections: [{ key: "section_a", title: "Section A", rows: [makeNewRow("section_a", [])] }],
+                      };
+                      setShowReportTemplate(true);
+                    }
+                    if (!checked) {
+                      setShowReportTemplate(false);
+                    }
+                    setFormData(update);
+                  }}
+                />
+              </div>
+
+              {/* QC Report Template Editor */}
+              {formData.has_qc_report && (
+              <div className="space-y-2 border-t pt-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm font-medium text-muted-foreground">Template</Label>
                   <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      if (!showReportTemplate) {
-                        if (!formData.report_template) {
-                          setFormData({
-                            ...formData,
-                            report_template: {
-                              title: `${formData.name || "Product"} Inspection Report`,
-                              company: "AXIS SOLUTIONS LIMITED",
-                              sections: [
-                                { key: "section_a", title: "Section A", rows: [{ particulars: "", observationType: "symbol" }] },
-                              ],
-                            },
-                          });
-                        }
-                        setShowReportTemplate(true);
-                      } else {
-                        setShowReportTemplate(false);
-                      }
-                    }}
+                    type="button" variant="ghost" size="sm"
+                    onClick={() => setShowReportTemplate((v) => !v)}
                   >
                     {showReportTemplate ? <ChevronUp className="w-4 h-4 mr-1" /> : <ChevronDown className="w-4 h-4 mr-1" />}
-                    {showReportTemplate ? "Collapse" : formData.report_template ? "Edit Template" : "Add Template"}
+                    {showReportTemplate ? "Collapse" : "Edit Template"}
                   </Button>
                 </div>
 
@@ -600,10 +672,9 @@ export default function ProductTypesPage() {
                         <Label className="text-xs">Report Title</Label>
                         <Input
                           value={formData.report_template.title || ""}
-                          onChange={(e) => setFormData({
-                            ...formData,
-                            report_template: { ...formData.report_template, title: e.target.value },
-                          })}
+                          onChange={(e) =>
+                            setFormData({ ...formData, report_template: { ...formData.report_template, title: e.target.value } })
+                          }
                           placeholder="e.g., Water Analyser Inspection Report"
                           className="h-8 text-sm"
                         />
@@ -612,18 +683,79 @@ export default function ProductTypesPage() {
                         <Label className="text-xs">Company Name</Label>
                         <Input
                           value={formData.report_template.company || ""}
-                          onChange={(e) => setFormData({
-                            ...formData,
-                            report_template: { ...formData.report_template, company: e.target.value },
-                          })}
+                          onChange={(e) =>
+                            setFormData({ ...formData, report_template: { ...formData.report_template, company: e.target.value } })
+                          }
                           placeholder="e.g., AXIS SOLUTIONS LIMITED"
                           className="h-8 text-sm"
                         />
                       </div>
                     </div>
 
+                    {/* General Details Fields */}
+                    <div className="border rounded p-2 bg-background space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs font-semibold">General Details Fields</Label>
+                        <span className="text-xs text-muted-foreground">Filled by engineer when creating the report</span>
+                      </div>
+                      {(formData.report_template.general_detail_fields || []).map((field, fIdx) => (
+                        <div key={fIdx} className="flex items-center gap-2 bg-muted/30 rounded px-2 py-1.5">
+                          <Input
+                            value={field.label}
+                            onChange={(e) => {
+                              const fields = [...formData.report_template.general_detail_fields];
+                              fields[fIdx] = { ...fields[fIdx], label: e.target.value };
+                              setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
+                            }}
+                            placeholder="Field label"
+                            className="h-7 text-xs flex-1"
+                          />
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Switch
+                              checked={Boolean(field.required)}
+                              onCheckedChange={(v) => {
+                                const fields = [...formData.report_template.general_detail_fields];
+                                fields[fIdx] = { ...fields[fIdx], required: v };
+                                setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
+                              }}
+                              className="scale-75 origin-left"
+                            />
+                            <Label className="text-xs text-muted-foreground">Req</Label>
+                          </div>
+                          <Button
+                            type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0"
+                            onClick={() => {
+                              const fields = formData.report_template.general_detail_fields.filter((_, i) => i !== fIdx);
+                              setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
+                            }}
+                          >
+                            <X className="w-3 h-3" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button
+                        type="button" variant="ghost" size="sm" className="h-6 text-xs"
+                        onClick={() => {
+                          const fields = [...(formData.report_template.general_detail_fields || [])];
+                          fields.push({ key: `field_${fields.length + 1}`, label: "", required: false });
+                          setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
+                        }}
+                      >
+                        <Plus className="w-3 h-3 mr-1" /> Add Field
+                      </Button>
+                    </div>
+
+                    {/* Source legend */}
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground border rounded px-2 py-1.5 bg-background">
+                      <span className="font-medium">Row sources:</span>
+                      <span><span className="font-mono text-blue-600">AI Extracted</span> — auto-filled from AI analysis of a mapped step</span>
+                      <span><span className="font-mono text-purple-600">Test Input</span> — filled by engineer before starting the test</span>
+                      <span><span className="font-mono text-green-600">Fixed Value</span> — always shows the same value in every report</span>
+                    </div>
+
                     {(formData.report_template.sections || []).map((section, sIdx) => (
                       <div key={sIdx} className="border rounded p-2 bg-background space-y-2">
+                        {/* Section header */}
                         <div className="flex items-center gap-2">
                           <Input
                             value={section.title}
@@ -639,11 +771,11 @@ export default function ProductTypesPage() {
                             value={section.key}
                             onChange={(e) => {
                               const updated = [...formData.report_template.sections];
-                              updated[sIdx] = { ...updated[sIdx], key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') };
+                              updated[sIdx] = { ...updated[sIdx], key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") };
                               setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
                             }}
                             placeholder="key"
-                            className="h-7 text-xs font-mono w-24"
+                            className="h-7 text-xs font-mono w-28"
                           />
                           <Button
                             type="button" variant="ghost" size="icon" className="h-7 w-7"
@@ -656,61 +788,116 @@ export default function ProductTypesPage() {
                           </Button>
                         </div>
 
+                        {/* Rows */}
                         {(section.rows || []).map((row, rIdx) => (
-                          <div key={rIdx} className="flex items-center gap-1 ml-4">
-                            <span className="text-xs text-muted-foreground w-4">{rIdx + 1}</span>
-                            <Input
-                              value={row.particulars}
-                              onChange={(e) => {
-                                const updated = [...formData.report_template.sections];
-                                const rows = [...updated[sIdx].rows];
-                                rows[rIdx] = { ...rows[rIdx], particulars: e.target.value };
-                                updated[sIdx] = { ...updated[sIdx], rows };
-                                setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
-                              }}
-                              placeholder="Check item name"
-                              className="h-7 text-xs flex-1"
-                            />
-                            <Select
-                              value={row.observationType}
-                              onValueChange={(val) => {
-                                const updated = [...formData.report_template.sections];
-                                const rows = [...updated[sIdx].rows];
-                                rows[rIdx] = { ...rows[rIdx], observationType: val };
-                                updated[sIdx] = { ...updated[sIdx], rows };
-                                setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
-                              }}
-                            >
-                              <SelectTrigger className="h-7 w-24 text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="symbol">Pass/Fail</SelectItem>
-                                <SelectItem value="text">Text</SelectItem>
-                                <SelectItem value="packing">Packing</SelectItem>
-                                <SelectItem value="touchup">Touch Up</SelectItem>
-                                <SelectItem value="inclusion">Included</SelectItem>
-                              </SelectContent>
-                            </Select>
-                            <Button
-                              type="button" variant="ghost" size="icon" className="h-6 w-6"
-                              onClick={() => {
-                                const updated = [...formData.report_template.sections];
-                                const rows = updated[sIdx].rows.filter((_, i) => i !== rIdx);
-                                updated[sIdx] = { ...updated[sIdx], rows };
-                                setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
-                              }}
-                            >
-                              <X className="w-3 h-3" />
-                            </Button>
+                          <div key={rIdx} className="ml-2 border rounded p-2 space-y-1.5 bg-muted/30">
+                            {/* Line 1: number, label, obs type, source, delete */}
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs text-muted-foreground w-4 shrink-0">{rIdx + 1}</span>
+                              <Input
+                                value={row.label || ""}
+                                onChange={(e) => updateRow(sIdx, rIdx, { label: e.target.value })}
+                                placeholder="Check item name"
+                                className="h-7 text-xs flex-1"
+                              />
+                              <Select
+                                value={row.observationType || "symbol"}
+                                onValueChange={(val) => updateRow(sIdx, rIdx, { observationType: val })}
+                              >
+                                <SelectTrigger className="h-7 w-[96px] text-xs shrink-0"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="symbol">Pass/Fail</SelectItem>
+                                  <SelectItem value="text">Text</SelectItem>
+                                  <SelectItem value="packing">Packing</SelectItem>
+                                  <SelectItem value="touchup">Touch Up</SelectItem>
+                                  <SelectItem value="inclusion">Included</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <Select
+                                value={row.source || "step_result"}
+                                onValueChange={(val) => updateRow(sIdx, rIdx, { source: val })}
+                              >
+                                <SelectTrigger className="h-7 w-[140px] text-xs shrink-0"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="step_result">
+                                    <div>
+                                      <div className="font-medium">AI Extracted</div>
+                                      <div className="text-xs text-muted-foreground">Auto-filled from AI analysis of a mapped step</div>
+                                    </div>
+                                  </SelectItem>
+                                  <SelectItem value="session_field">
+                                    <div>
+                                      <div className="font-medium">Test Input</div>
+                                      <div className="text-xs text-muted-foreground">Filled by engineer before starting the test</div>
+                                    </div>
+                                  </SelectItem>
+                                  <SelectItem value="static">
+                                    <div>
+                                      <div className="font-medium">Fixed Value</div>
+                                      <div className="text-xs text-muted-foreground">Always shows the same value in every report</div>
+                                    </div>
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <Button
+                                type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0"
+                                onClick={() => removeRow(sIdx, rIdx)}
+                              >
+                                <X className="w-3 h-3" />
+                              </Button>
+                            </div>
+
+                            {/* Line 2: source-specific fields */}
+                            <div className="ml-5 flex items-center gap-3 flex-wrap">
+                              {(row.source || "step_result") === "step_result" && (
+                                <>
+                                  {row.observationType === "text" && (
+                                    <div className="flex items-center gap-1">
+                                      <Label className="text-xs text-muted-foreground">Separator</Label>
+                                      <Input
+                                        value={row.separator !== undefined ? row.separator : ", "}
+                                        onChange={(e) => updateRow(sIdx, rIdx, { separator: e.target.value })}
+                                        className="h-6 text-xs w-14"
+                                      />
+                                    </div>
+                                  )}
+                                  <div className="flex items-center gap-1.5">
+                                    <Switch
+                                      checked={Boolean(row.required)}
+                                      onCheckedChange={(v) => updateRow(sIdx, rIdx, { required: v })}
+                                      className="scale-75 origin-left"
+                                    />
+                                    <Label className="text-xs text-muted-foreground">Required (must map a step)</Label>
+                                  </div>
+                                </>
+                              )}
+
+                              {(row.source || "step_result") === "session_field" && (
+                                <span className="text-xs text-muted-foreground italic">
+                                  Mapped to a test input field when adding a product
+                                </span>
+                              )}
+
+                              {(row.source || "step_result") === "static" && (
+                                <div className="flex items-center gap-1.5">
+                                  <Label className="text-xs text-muted-foreground whitespace-nowrap">Fixed value</Label>
+                                  <Input
+                                    value={row.static_value || ""}
+                                    onChange={(e) => updateRow(sIdx, rIdx, { static_value: e.target.value })}
+                                    placeholder="Always shown as-is in report"
+                                    className="h-6 text-xs w-44"
+                                  />
+                                </div>
+                              )}
+                            </div>
                           </div>
                         ))}
 
                         <Button
-                          type="button" variant="ghost" size="sm" className="ml-4 h-6 text-xs"
+                          type="button" variant="ghost" size="sm" className="ml-2 h-6 text-xs"
                           onClick={() => {
                             const updated = [...formData.report_template.sections];
-                            const rows = [...updated[sIdx].rows, { particulars: "", observationType: "symbol" }];
+                            const rows = [...updated[sIdx].rows, makeNewRow(section.key, updated[sIdx].rows)];
                             updated[sIdx] = { ...updated[sIdx], rows };
                             setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
                           }}
@@ -726,11 +913,8 @@ export default function ProductTypesPage() {
                         onClick={() => {
                           const sections = [...(formData.report_template.sections || [])];
                           const letter = String.fromCharCode(65 + sections.length);
-                          sections.push({
-                            key: `section_${letter.toLowerCase()}`,
-                            title: `Section ${letter}`,
-                            rows: [{ particulars: "", observationType: "symbol" }],
-                          });
+                          const key = `section_${letter.toLowerCase()}`;
+                          sections.push({ key, title: `Section ${letter}`, rows: [makeNewRow(key, [])] });
                           setFormData({ ...formData, report_template: { ...formData.report_template, sections } });
                         }}
                       >
@@ -739,7 +923,7 @@ export default function ProductTypesPage() {
                       <Button
                         type="button" variant="ghost" size="sm" className="text-xs text-destructive"
                         onClick={() => {
-                          setFormData({ ...formData, report_template: null });
+                          setFormData({ ...formData, has_qc_report: false, report_template: null });
                           setShowReportTemplate(false);
                         }}
                       >
@@ -749,6 +933,7 @@ export default function ProductTypesPage() {
                   </div>
                 )}
               </div>
+              )}
             </div>
 
             <DialogFooter>
@@ -792,18 +977,14 @@ export default function ProductTypesPage() {
                     </div>
                     <div className="flex gap-1">
                       <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8"
+                        variant="ghost" size="icon" className="h-8 w-8"
                         onClick={() => handleOpenDialog(type)}
                         data-testid={`edit-type-${type.code}`}
                       >
                         <Pencil className="w-4 h-4" />
                       </Button>
                       <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-destructive hover:text-destructive"
+                        variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive"
                         onClick={() => handleDelete(type.id)}
                         data-testid={`delete-type-${type.code}`}
                       >
@@ -814,7 +995,7 @@ export default function ProductTypesPage() {
                 </CardHeader>
                 <CardContent className="pt-0">
                   <p className="text-sm text-muted-foreground mb-3">{type.description}</p>
-                  
+
                   <div className="space-y-2">
                     <div>
                       <p className="text-xs font-medium text-muted-foreground mb-1">Sensors</p>
@@ -840,7 +1021,19 @@ export default function ProductTypesPage() {
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </div>
+                    <div>
+                      <p className="text-xs font-medium text-muted-foreground mb-1">QC Report</p>
+                      {type.report_template ? (
+                        <p className="text-xs text-muted-foreground">
+                          {type.report_template.sections?.length || 0} section(s),{" "}
+                          {type.report_template.sections?.reduce((n, s) => n + (s.rows?.length || 0), 0) || 0} row(s)
+                        </p>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </div>
                   </div>
+
                 </CardContent>
               </Card>
             );

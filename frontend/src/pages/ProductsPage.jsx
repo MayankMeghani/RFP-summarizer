@@ -63,7 +63,8 @@ export default function ProductsPage() {
     sensor_options: null,
     power_options: null,
     test_input_fields: [],
-    tolerance_config: { ...defaultTolerance }
+    tolerance_config: { ...defaultTolerance },
+    qc_session_mappings: {},
   });
   const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
   const [newFieldOption, setNewFieldOption] = useState("");
@@ -104,7 +105,8 @@ export default function ProductsPage() {
         sensor_options: product.sensor_options || null,
         power_options: product.power_options || null,
         test_input_fields: product.test_input_fields || [],
-        tolerance_config: product.tolerance_config || { ...defaultTolerance }
+        tolerance_config: product.tolerance_config || { ...defaultTolerance },
+        qc_session_mappings: product.qc_session_mappings || {},
       });
     } else {
       setEditingProduct(null);
@@ -116,7 +118,8 @@ export default function ProductsPage() {
         sensor_options: defaultType?.default_sensor_options || null,
         power_options: defaultType?.default_power_options || null,
         test_input_fields: defaultType?.default_test_input_fields || [],
-        tolerance_config: { ...defaultTolerance }
+        tolerance_config: { ...defaultTolerance },
+        qc_session_mappings: {},
       });
     }
     setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
@@ -132,6 +135,7 @@ export default function ProductsPage() {
       sensor_options: selectedType?.default_sensor_options || null,
       power_options: selectedType?.default_power_options || null,
       test_input_fields: selectedType?.default_test_input_fields || [],
+      qc_session_mappings: {},
     });
   };
 
@@ -471,6 +475,67 @@ export default function ProductsPage() {
                 </Button>
               </div>
             </div>
+
+            {/* QC Session Field Mappings */}
+            {(() => {
+              const sessionFieldRows = (selectedType?.report_template?.sections || [])
+                .flatMap(s => (s.rows || []).filter(r => r.source === "session_field").map(r => ({ ...r, sectionLabel: s.label || s.key })));
+              if (!selectedType?.report_template || sessionFieldRows.length === 0) return null;
+              const customFields = selectedType?.default_test_input_fields || [];
+              const builtinFields = [
+                { key: "serial_number", label: "Serial No. (session)" },
+                { key: "tester_name", label: "Tester / Engineer Name" },
+                ...(selectedType?.default_sensor_options?.length ? [{ key: "sensor_count", label: "Sensor Count / Config" }] : []),
+                ...(selectedType?.default_power_options?.length ? [{ key: "power_supply", label: "Power Supply" }] : []),
+              ];
+              return (
+                <div className="space-y-2 border-t pt-4">
+                  <Label className="text-sm font-semibold">
+                    QC Report — Session Field Mappings
+                    <span className="text-xs text-muted-foreground font-normal ml-2">
+                      Map QC rows to session fields
+                    </span>
+                  </Label>
+                  {sessionFieldRows.map((row) => (
+                    <div key={row.id} className="flex items-center gap-3 bg-muted/40 rounded-lg px-3 py-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium truncate">{row.label}</p>
+                        <p className="text-xs text-muted-foreground">{row.sectionLabel}</p>
+                      </div>
+                      <Select
+                        value={formData.qc_session_mappings?.[row.id] || ""}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          qc_session_mappings: { ...formData.qc_session_mappings, [row.id]: val }
+                        })}
+                      >
+                        <SelectTrigger className="h-8 text-xs w-52">
+                          <SelectValue placeholder="Select field…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {builtinFields.length > 0 && (
+                            <>
+                              <div className="px-2 py-1 text-xs text-muted-foreground font-medium">Session Fields</div>
+                              {builtinFields.map((f) => (
+                                <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>
+                              ))}
+                            </>
+                          )}
+                          {customFields.length > 0 && (
+                            <>
+                              <div className="px-2 py-1 text-xs text-muted-foreground font-medium">Test Input Fields</div>
+                              {customFields.map((f) => (
+                                <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>
+                              ))}
+                            </>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
             {/* Tolerance Configuration */}
             <div className="space-y-3 border-t pt-4">

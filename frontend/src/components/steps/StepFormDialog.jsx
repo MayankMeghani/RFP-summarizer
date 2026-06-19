@@ -11,6 +11,22 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/
 import { Switch } from "../ui/switch";
 import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X, GitBranch } from "lucide-react";
 
+const normalizeTemplateForSteps = (template) => {
+  if (!template) return null;
+  return {
+    ...template,
+    sections: (template.sections || []).map((section) => ({
+      ...section,
+      rows: (section.rows || []).map((row, idx) => ({
+        ...row,
+        id: row.id || `${section.key}_r${String(idx + 1).padStart(2, "0")}`,
+        source: row.source || "step_result",
+        label: row.label || row.particulars || row.id || "",
+      })),
+    })),
+  };
+};
+
 export const StepFormDialog = ({
   open,
   onOpenChange,
@@ -24,7 +40,8 @@ export const StepFormDialog = ({
   onImageUpload,
   onPhaseChange,
   onSubmit,
-  productInputFields = []
+  productInputFields = [],
+  reportTemplate = null,
 }) => {
   const [newExpKey, setNewExpKey] = useState("");
   const [newExpVal, setNewExpVal] = useState("");
@@ -284,193 +301,77 @@ export const StepFormDialog = ({
               </p>
             </div>
 
-            {/* Conditional Expected Values */}
-            <div className="space-y-2 border-t pt-3">
-              <Label className="flex items-center gap-2">
-                <GitBranch className="w-4 h-4 text-orange-500" />
-                Conditional Values
-                <span className="text-xs text-muted-foreground font-normal">(vary expected value by test input selection)</span>
-              </Label>
 
-              {(formData.conditional_expected_values || []).map((rule, idx) => (
-                <div key={idx} className="bg-muted/50 rounded-lg px-3 py-2 text-xs space-y-1">
+            {/* QC Report Mappings */}
+            {reportTemplate && (() => {
+              const normTemplate = normalizeTemplateForSteps(reportTemplate);
+              const stepResultRows = (normTemplate.sections || []).flatMap(s =>
+                (s.rows || []).filter(r => r.source === "step_result").map(r => ({ ...r, section_key: s.key, section_label: s.label || s.key }))
+              );
+              if (stepResultRows.length === 0) return null;
+              const mappings = formData.qc_mappings || [];
+              const updateMapping = (idx, changes) => {
+                const updated = mappings.map((m, i) => i === idx ? { ...m, ...changes } : m);
+                setFormData({ ...formData, qc_mappings: updated });
+              };
+              const removeMapping = (idx) => {
+                setFormData({ ...formData, qc_mappings: mappings.filter((_, i) => i !== idx) });
+              };
+              const addMapping = () => {
+                setFormData({ ...formData, qc_mappings: [...mappings, { section_key: "", row_id: "", extraction_key: "" }] });
+              };
+              return (
+                <div className="space-y-2 border rounded-lg p-3 bg-muted/20">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono">
-                      when <span className="text-blue-600 font-semibold">{rule.when_field}</span> = <span className="text-green-600 font-semibold">"{rule.when_value}"</span>
-                    </span>
-                    <button type="button" onClick={() => removeRule(idx)} className="hover:text-destructive">
-                      <X className="w-3 h-3" />
-                    </button>
+                    <Label className="text-sm font-semibold">QC Report Mappings</Label>
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={addMapping}>
+                      <Plus className="w-3 h-3 mr-1" /> Add Row
+                    </Button>
                   </div>
-                  {rule.pass_criteria && <p className="text-muted-foreground">→ {rule.pass_criteria}</p>}
-                  {rule.expected_values && Object.keys(rule.expected_values).length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {Object.entries(rule.expected_values).map(([k, v]) => (
-                        <Badge key={k} variant="outline" className="font-mono text-xs">{k}: {String(v)}</Badge>
-                      ))}
-                    </div>
+                  {mappings.length === 0 && (
+                    <p className="text-xs text-muted-foreground">No mappings yet. Click Add Row to map this step to a QC report field.</p>
                   )}
-                </div>
-              ))}
-
-              {showRuleForm ? (
-                <div className="border rounded-lg p-3 space-y-2 bg-background">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-xs">Field</Label>
-                      {productInputFields.length > 0 ? (
-                        <Select
-                          value={newRule.when_field}
-                          onValueChange={(v) => setNewRule({ ...newRule, when_field: v, when_value: "" })}
-                        >
-                          <SelectTrigger className="h-8 text-xs font-mono"><SelectValue placeholder="Select field…" /></SelectTrigger>
-                          <SelectContent>
-                            {productInputFields.map((f) => (
-                              <SelectItem key={f.key} value={f.key}>
-                                <span className="font-mono">{f.key}</span>
-                                <span className="text-muted-foreground ml-1">({f.label})</span>
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      ) : (
-                        <p className="text-xs text-amber-600 col-span-2 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
-                          No test input fields on this product. Add a <strong>Select</strong>-type field in Products → Test Input Fields first.
-                        </p>
-                      )}
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Selected Value</Label>
-                      {newRule.when_field && productInputFields.find(f => f.key === newRule.when_field)?.type === "select" ? (
-                        <Select
-                          value={newRule.when_value}
-                          onValueChange={(v) => setNewRule({ ...newRule, when_value: v })}
-                        >
-                          <SelectTrigger className="h-8 text-xs font-mono"><SelectValue placeholder="Select option…" /></SelectTrigger>
-                          <SelectContent>
-                            {(productInputFields.find(f => f.key === newRule.when_field)?.options || []).map((opt) => (
-                              <SelectItem key={opt} value={opt}>{opt}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      ) : newRule.when_field ? (
-                        <Input
-                          placeholder="e.g. 130"
-                          value={newRule.when_value}
-                          onChange={(e) => setNewRule({ ...newRule, when_value: e.target.value })}
-                          className="h-8 text-xs font-mono"
-                        />
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Pass Criteria for this condition</Label>
-                    <Input
-                      placeholder="e.g. Ammeter reads 0.4A ±15% for 130°C"
-                      value={newRule.pass_criteria}
-                      onChange={(e) => setNewRule({ ...newRule, pass_criteria: e.target.value })}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Expected Values for this condition</Label>
-                    {Object.keys(newRule.expected_values).length > 0 && (
-                      <div className="flex flex-wrap gap-1 mb-1">
-                        {Object.entries(newRule.expected_values).map(([k, v]) => (
-                          <Badge key={k} variant="secondary" className="font-mono text-xs gap-1">
-                            {k}: {String(v)}
-                            <button type="button" onClick={() => {
-                              const next = { ...newRule.expected_values };
-                              delete next[k];
-                              setNewRule({ ...newRule, expected_values: next });
-                            }}><X className="w-3 h-3" /></button>
-                          </Badge>
-                        ))}
+                  {mappings.map((mapping, idx) => {
+                    const selectedRow = stepResultRows.find(r => r.id === mapping.row_id) || null;
+                    return (
+                      <div key={idx} className="space-y-1.5 border rounded p-2 bg-background">
+                        <div className="flex items-center gap-2">
+                          <Select
+                            value={mapping.row_id || "__none__"}
+                            onValueChange={(val) => {
+                              if (val === "__none__") { updateMapping(idx, { section_key: "", row_id: "", extraction_key: "" }); return; }
+                              const row = stepResultRows.find(r => r.id === val);
+                              updateMapping(idx, { section_key: row.section_key, row_id: val, extraction_key: "" });
+                            }}
+                          >
+                            <SelectTrigger className="h-7 text-xs flex-1"><SelectValue placeholder="Select QC row…" /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">— Select row —</SelectItem>
+                              {stepResultRows.map((r) => (
+                                <SelectItem key={r.id} value={r.id}>
+                                  {r.label || r.id} · {r.section_label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => removeMapping(idx)}>
+                            <X className="w-3 h-3" />
+                          </Button>
+                        </div>
+                        {selectedRow?.observationType === "text" && (
+                          <Input
+                            className="h-7 text-xs font-mono"
+                            placeholder="Extraction keys e.g. serial_number, model_name"
+                            value={mapping.extraction_key || ""}
+                            onChange={(e) => updateMapping(idx, { extraction_key: e.target.value })}
+                          />
+                        )}
                       </div>
-                    )}
-                    <div className="flex gap-1">
-                      <Input placeholder="key (e.g. ampere)" value={newRuleExpKey} onChange={(e) => setNewRuleExpKey(e.target.value)} className="font-mono text-xs h-8" onKeyDown={(e) => e.key === "Enter" && addRuleExpectedValue()} />
-                      <Input placeholder="value (e.g. 0.4)" value={newRuleExpVal} onChange={(e) => setNewRuleExpVal(e.target.value)} className="font-mono text-xs h-8" onKeyDown={(e) => e.key === "Enter" && addRuleExpectedValue()} />
-                      <Button type="button" size="sm" variant="outline" onClick={addRuleExpectedValue} className="h-8 px-2"><Plus className="w-3 h-3" /></Button>
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button type="button" size="sm" onClick={commitRule} disabled={!canCommitRule}>Add Rule</Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => { setShowRuleForm(false); setNewRule({ when_field: "", when_value: "", pass_criteria: "", expected_values: {} }); }}>Cancel</Button>
-                  </div>
-                </div>
-              ) : (
-                <Button type="button" variant="outline" size="sm" onClick={() => setShowRuleForm(true)}>
-                  <Plus className="w-3 h-3 mr-1" /> Add Conditional Rule
-                </Button>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="space-y-0.5">
-                <Label className="flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-500" />
-                  Mandatory Step
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  Test cannot be completed unless this step passes
-                </p>
-              </div>
-              <Switch
-                checked={formData.mandatory || false}
-                onCheckedChange={(checked) => setFormData({ ...formData, mandatory: checked })}
-              />
-            </div>
-
-            {formData.mandatory && (
-              <div className="space-y-2">
-                <Label htmlFor="expected_pattern">Expected Pattern (Regex)</Label>
-                <Input
-                  id="expected_pattern"
-                  placeholder="e.g., ^AB[A-Z]{2}-?\d{2}-?\d{2}-?[A-Z]{2}$"
-                  value={formData.expected_pattern || ""}
-                  onChange={(e) => setFormData({ ...formData, expected_pattern: e.target.value })}
-                  className="font-mono text-sm"
-                />
-                <p className="text-xs text-muted-foreground">
-                  For OCR steps: the read value must match this regex pattern
-                </p>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="report_section">Report Section</Label>
-                <Input
-                  id="report_section"
-                  placeholder="e.g., mechanical"
-                  value={formData.report_mapping?.section || ""}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    report_mapping: e.target.value ? { ...formData.report_mapping, section: e.target.value, row_index: formData.report_mapping?.row_index ?? 0 } : null,
+                    );
                   })}
-                  className="font-mono text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="report_row">Row Index</Label>
-                <Input
-                  id="report_row"
-                  type="number"
-                  min="0"
-                  placeholder="0"
-                  value={formData.report_mapping?.row_index ?? ""}
-                  onChange={(e) => {
-                    const val = e.target.value === "" ? 0 : parseInt(e.target.value, 10);
-                    setFormData({
-                      ...formData,
-                      report_mapping: formData.report_mapping?.section ? { ...formData.report_mapping, row_index: val } : null,
-                    });
-                  }}
-                  className="font-mono text-sm"
-                />
-              </div>
-            </div>
+                </div>
+              );
+            })()}
 
             <div className="space-y-2">
               <Label>Reference Image</Label>
