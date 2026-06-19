@@ -35,25 +35,19 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
     if not steps:
         raise HTTPException(status_code=400, detail="Cannot start a test session: this product has no verification steps configured.")
 
-    # Guard: for products with a QC report template, all required session_field values must be present
-    product_type = await db.product_types.find_one({"id": product.get("product_type_id", "")}, {"_id": 0}) if product.get("product_type_id") else None
-    if product_type:
-        template = product_type.get("report_template")
-        if template and template.get("sections"):
-            custom_vals = session.custom_values or {}
-            missing_fields = []
-            for pt_section in template["sections"]:
-                for row in pt_section.get("rows", []):
-                    if row.get("source") == "session_field" and row.get("required"):
-                        field_key = row.get("session_field") or re.sub(r'[^a-z0-9]+', '_', row.get("label", "").lower()).strip('_')
-                        val = custom_vals.get(field_key) or getattr(session, field_key, None)
-                        if not val and val != 0:
-                            missing_fields.append(row.get("label", field_key))
-            if missing_fields:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Cannot start test: required fields not provided: {', '.join(missing_fields)}"
-                )
+    # Guard: ensure required test_input_fields are provided in custom_values
+    required_input_fields = [f for f in (product.get("test_input_fields") or []) if f.get("required")]
+    if required_input_fields:
+        custom_vals = session.custom_values or {}
+        missing_fields = [
+            f["label"] for f in required_input_fields
+            if not custom_vals.get(f["key"]) and custom_vals.get(f["key"]) != 0
+        ]
+        if missing_fields:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot start test: required fields not provided: {', '.join(missing_fields)}"
+            )
 
     # Initialize step results
     step_results = []

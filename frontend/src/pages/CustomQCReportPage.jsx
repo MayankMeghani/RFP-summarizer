@@ -16,7 +16,6 @@ import {
   Download,
   Loader2,
   Bot,
-  CheckCircle2
 } from "lucide-react";
 
 const OBSERVATION_SYMBOLS = [
@@ -99,7 +98,7 @@ export default function CustomQCReportPage() {
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [extractionStatus, setExtractionStatus] = useState("idle");
+  const [aiExtracting, setAiExtracting] = useState(false);
 
   const [generalDetails, setGeneralDetails] = useState({});
 
@@ -120,16 +119,12 @@ export default function CustomQCReportPage() {
       Object.entries(extracted).forEach(([backendKey, rowMap]) => {
         const sectionKey = backendKeyToSection[backendKey];
         if (!sectionKey || !merged[sectionKey] || typeof rowMap !== "object") return;
-        // New format: { row_id: value }
-        // Legacy format: { index: value } (numeric keys)
         Object.entries(rowMap).forEach(([rowKeyStr, value]) => {
           const rows = merged[sectionKey].rows;
           const idx = parseInt(rowKeyStr, 10);
           if (!isNaN(idx) && idx < rows.length) {
-            // Legacy: numeric index
             if (!rows[idx].observation) rows[idx].observation = value;
           } else {
-            // New: match by rowId
             const target = rows.find((r) => r.rowId === rowKeyStr);
             if (target && !target.observation) target.observation = value;
           }
@@ -146,9 +141,10 @@ export default function CustomQCReportPage() {
         { headers }
       );
       if (response.data.status === "complete") {
-        setExtractionStatus("complete");
+        setAiExtracting(false);
         if (response.data.extracted_data) {
           mergeExtractedData(response.data.extracted_data);
+          toast.success("AI extraction complete");
         }
         if (pollingRef.current) {
           clearInterval(pollingRef.current);
@@ -160,9 +156,21 @@ export default function CustomQCReportPage() {
         clearInterval(pollingRef.current);
         pollingRef.current = null;
       }
-      setExtractionStatus("complete");
+      setAiExtracting(false);
+      toast.error("AI extraction failed");
     }
   }, [testId, headers, mergeExtractedData]);
+
+  const handleFillWithAI = useCallback(async () => {
+    setAiExtracting(true);
+    try {
+      await axios.post(`${API}/tests/${testId}/custom-qc-report/extract`, {}, { headers });
+      pollingRef.current = setInterval(pollExtractionStatus, 3000);
+    } catch {
+      setAiExtracting(false);
+      toast.error("Failed to start AI extraction");
+    }
+  }, [testId, headers, pollExtractionStatus]);
 
   const mapBackendToSections = useCallback((data) => {
     const VALID_SYMBOLS = ["○", "×", "⊗", "/"];
@@ -202,17 +210,31 @@ export default function CustomQCReportPage() {
       result[key] = {
         title: sectionDef.title,
         backendKey: sectionDef.key,
-        rows: (apiSections[sectionDef.key] || []).map((row, idx) => ({
-          sr: idx + 1,
-          rowId: row.id || null,                          // row_id for new-schema extraction matching
-          particulars: row.check_point || sectionDef.rows?.[idx]?.label || sectionDef.rows?.[idx]?.particulars || "",
-          observationType: row.observationType || sectionDef.rows?.[idx]?.observationType || "symbol",
-          source: row.source || sectionDef.rows?.[idx]?.source || "step_result",
-          required: Boolean(row.required ?? sectionDef.rows?.[idx]?.required),
-          configured: row.configured !== undefined ? row.configured : true,
-          observation: row.observation || "",
-          remarks: row.remarks || "",
-        })),
+        rows: (apiSections[sectionDef.key] || []).map((row, idx) => {
+          const obsType = row.observationType || sectionDef.rows?.[idx]?.observationType || "symbol";
+          const gc = row.grid_config || sectionDef.rows?.[idx]?.grid_config || null;
+          let observation;
+          if (obsType === "grid" && gc) {
+            observation = Array.isArray(row.observation) && row.observation.length > 0
+              ? row.observation
+              : (gc.rows || []).map((r) => (r.defaults || []).map((d) => d ?? ""));
+          } else {
+            observation = row.observation || "";
+          }
+          return {
+            sr: idx + 1,
+            rowId: row.id || null,
+            particulars: row.check_point || sectionDef.rows?.[idx]?.label || sectionDef.rows?.[idx]?.particulars || "",
+            observationType: obsType,
+            source: row.source || sectionDef.rows?.[idx]?.source || "step_result",
+            required: Boolean(row.required ?? sectionDef.rows?.[idx]?.required),
+            configured: row.configured !== undefined ? row.configured : true,
+            observation,
+            remarks: row.remarks || "",
+            columns: row.columns || null,
+            grid_config: gc,
+          };
+        }),
       };
     });
     return result;
@@ -248,13 +270,6 @@ export default function CustomQCReportPage() {
           mapBackendToSections(data);
         }
 
-        if (data.extraction_done) {
-          setExtractionStatus("complete");
-        } else {
-          setExtractionStatus("extracting");
-          pollingRef.current = setInterval(pollExtractionStatus, 3000);
-        }
-
         if (data.previously_saved) {
           setSaved(true);
         }
@@ -272,7 +287,7 @@ export default function CustomQCReportPage() {
         clearInterval(pollingRef.current);
       }
     };
-  }, [testId, headers, pollExtractionStatus, mapBackendToSections, buildSectionsFromTemplate]);
+  }, [testId, headers, mapBackendToSections, buildSectionsFromTemplate]);
 
   const updateGeneralDetail = (field, value) => {
     setGeneralDetails((prev) => ({ ...prev, [field]: value }));
@@ -283,6 +298,34 @@ export default function CustomQCReportPage() {
     setSections((prev) => {
       const updated = JSON.parse(JSON.stringify(prev));
       updated[sectionKey].rows[rowIndex][field] = value;
+      return updated;
+    });
+    setSaved(false);
+  };
+
+  const updateColumnValue = (sectionKey, rowIndex, colKey, value) => {
+    setSections((prev) => {
+      const updated = JSON.parse(JSON.stringify(prev));
+      const row = updated[sectionKey].rows[rowIndex];
+      if (typeof row.observation !== "object" || row.observation === null) {
+        row.observation = {};
+      }
+      row.observation[colKey] = value;
+      return updated;
+    });
+    setSaved(false);
+  };
+
+  const updateGridCell = (sectionKey, rowIndex, subRowIdx, colIdx, value) => {
+    setSections((prev) => {
+      const updated = JSON.parse(JSON.stringify(prev));
+      const row = updated[sectionKey].rows[rowIndex];
+      if (!Array.isArray(row.observation)) {
+        const gc = row.grid_config;
+        row.observation = (gc?.rows || []).map((r) => (r.defaults || []).map((d) => d ?? ""));
+      }
+      if (!Array.isArray(row.observation[subRowIdx])) row.observation[subRowIdx] = [];
+      row.observation[subRowIdx][colIdx] = value;
       return updated;
     });
     setSaved(false);
@@ -299,15 +342,20 @@ export default function CustomQCReportPage() {
       Object.entries(sections).forEach(([, section]) => {
         const beKey = section.backendKey;
         if (!beKey) return;
-        sectionsDict[beKey] = (section.rows || []).map((row, idx) => ({
-          sr_no: row.sr,
-          particular: row.particulars,
-          check_point: row.particulars,
-          observation: row.observation || "",
-          remarks: row.remarks || "",
-          observationType: row.observationType || "symbol",
-          index: idx,
-        }));
+        sectionsDict[beKey] = (section.rows || []).map((row, idx) => {
+          const item = {
+            sr_no: row.sr,
+            particular: row.particulars,
+            check_point: row.particulars,
+            observation: row.observation ?? "",
+            remarks: row.remarks || "",
+            observationType: row.observationType || "symbol",
+            index: idx,
+          };
+          if (row.columns) item.columns = row.columns;
+          if (row.grid_config) item.grid_config = row.grid_config;
+          return item;
+        });
       });
       payload.sections = sectionsDict;
       payload.report_title = reportTitle;
@@ -374,12 +422,66 @@ export default function CustomQCReportPage() {
 
   const backPath = user?.role === "quality_engineer" ? "/tester/reports" : "/admin/reports";
 
-  const renderSectionTable = (sectionKey, section) => (
+  const renderGridSection = (row, idx, sectionKey) => {
+    const hasRowLabels = (row.grid_config.rows || []).some((r) => r.label?.trim());
+    return (
+    <div key={`grid-${sectionKey}-${idx}`} className="rounded-md border overflow-x-auto">
+      <div className="bg-muted/60 px-3 py-2 border-b">
+        <p className="text-sm font-semibold">{row.particulars}</p>
+      </div>
+      <table className="text-sm border-collapse w-full">
+        <thead>
+          <tr className="bg-slate-100">
+            {hasRowLabels && (
+              <th className="border border-slate-300 px-3 py-2 text-left font-medium text-slate-600 text-xs">Particulars</th>
+            )}
+            {(row.grid_config.col_headers || []).map((h, cIdx) => (
+              <th key={cIdx} className="border border-slate-300 px-3 py-2 text-center font-medium text-slate-600 text-xs whitespace-nowrap">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {(row.grid_config.rows || []).map((gridRow, rIdx) => {
+            const obsArr = Array.isArray(row.observation) ? row.observation : [];
+            const rowVals = Array.isArray(obsArr[rIdx]) ? obsArr[rIdx] : [];
+            return (
+              <tr key={rIdx} className={rIdx % 2 === 1 ? "bg-slate-50" : ""}>
+                {hasRowLabels && (
+                  <td className="border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700">{gridRow.label}</td>
+                )}
+                {(gridRow.defaults || []).map((defVal, cIdx) => {
+                  const cellVal = rowVals[cIdx] !== undefined ? rowVals[cIdx] : (defVal ?? "");
+                  return (
+                    <td key={cIdx} className="border border-slate-300 px-1 py-0.5">
+                      <Input
+                        value={cellVal}
+                        onChange={(e) => updateGridCell(sectionKey, idx, rIdx, cIdx, e.target.value)}
+                        className="h-7 text-xs border-0 bg-transparent p-1 w-full min-w-[70px] text-center"
+                        placeholder="—"
+                      />
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+    );
+  };
+
+  const renderSectionTable = (sectionKey, section) => {
+    const regularRows = section.rows.filter((r) => r.observationType !== "grid");
+    const gridRows = section.rows.filter((r) => r.observationType === "grid" && r.grid_config);
+
+    return (
     <Card key={sectionKey}>
       <CardHeader>
         <CardTitle className="text-base">{section.title}</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {regularRows.length > 0 && (
         <div className="rounded-md border">
           <Table>
             <TableHeader>
@@ -391,10 +493,11 @@ export default function CustomQCReportPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {section.rows.map((row, idx) => {
+              {regularRows.map((row, i) => {
+                const idx = section.rows.indexOf(row);
                 const isMissing = row.required && row.configured === false;
                 return (
-                <TableRow key={`${sectionKey}-${idx}`} className={isMissing ? "bg-amber-50" : ""}>
+                <TableRow key={`${sectionKey}-${i}`} className={isMissing ? "bg-amber-50" : ""}>
                   <TableCell className="font-medium">{row.sr}</TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1.5">
@@ -402,8 +505,28 @@ export default function CustomQCReportPage() {
                       {isMissing && <span className="text-xs text-amber-600 font-medium">• not configured</span>}
                     </div>
                   </TableCell>
-                  <TableCell>
-                    {["symbol", "packing", "touchup", "inclusion"].includes(row.observationType) ? (
+                  <TableCell colSpan={row.columns ? 2 : 1}>
+                    {row.columns ? (
+                      <div className="flex flex-wrap gap-3">
+                        {row.columns.map((col) => {
+                          const obsObj = typeof row.observation === "object" && row.observation !== null ? row.observation : {};
+                          const colVal = obsObj[col.key] ?? (col.static_value ?? "");
+                          const isStatic = col.static_value !== undefined;
+                          return (
+                            <div key={col.key} className="flex flex-col gap-1 min-w-[90px]">
+                              <span className="text-xs text-muted-foreground leading-tight">{col.label}</span>
+                              <Input
+                                value={colVal}
+                                disabled={isStatic}
+                                onChange={(e) => !isStatic && updateColumnValue(sectionKey, idx, col.key, e.target.value)}
+                                placeholder={isStatic ? "" : "Enter"}
+                                className={`text-sm h-8 ${isStatic ? "bg-muted text-muted-foreground" : ""}`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : ["symbol", "packing", "touchup", "inclusion"].includes(row.observationType) ? (
                       <Select
                         value={row.observation}
                         onValueChange={(val) => updateSectionRow(sectionKey, idx, "observation", val)}
@@ -432,6 +555,7 @@ export default function CustomQCReportPage() {
                       />
                     )}
                   </TableCell>
+                  {!row.columns && (
                   <TableCell>
                     <Input
                       value={row.remarks}
@@ -440,15 +564,23 @@ export default function CustomQCReportPage() {
                       className="w-full min-w-[200px]"
                     />
                   </TableCell>
+                  )}
                 </TableRow>
                 );
               })}
             </TableBody>
           </Table>
         </div>
+        )}
+
+        {gridRows.map((row) => {
+          const idx = section.rows.indexOf(row);
+          return renderGridSection(row, idx, sectionKey);
+        })}
       </CardContent>
     </Card>
-  );
+    );
+  };
 
   if (loading) {
     return (
@@ -471,18 +603,19 @@ export default function CustomQCReportPage() {
             <p className="text-muted-foreground">{reportTitle}</p>
           </div>
         </div>
-        {extractionStatus === "extracting" && (
-          <Badge variant="secondary" className="gap-2 px-3 py-1.5">
-            <Bot className="w-4 h-4 animate-pulse" />
-            AI Extracting details...
-          </Badge>
-        )}
-        {extractionStatus === "complete" && (
-          <Badge className="gap-2 px-3 py-1.5 bg-emerald-500">
-            <CheckCircle2 className="w-4 h-4" />
-            Extraction Complete
-          </Badge>
-        )}
+        <Button
+          variant="outline"
+          onClick={handleFillWithAI}
+          disabled={aiExtracting}
+          className="gap-2"
+        >
+          {aiExtracting ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Bot className="w-4 h-4" />
+          )}
+          {aiExtracting ? "Extracting..." : "Fill with AI"}
+        </Button>
       </div>
 
       <Card>

@@ -201,6 +201,73 @@ def _build_general_details(story, general_details, styles):
     story.append(Spacer(1, 12))
 
 
+def _build_grid_subsection(story, item, styles):
+    """Render a grid row as a standalone full-width subsection table."""
+    content_width = PAGE_WIDTH - 2 * MARGIN
+    particular = str(item.get("particular", item.get("check_point", "")))
+    observation = item.get("observation", [])
+    grid_config = item.get("grid_config") or {}
+    col_headers = grid_config.get("col_headers") or []
+    grid_rows = grid_config.get("rows") or []
+
+    # Subsection title
+    sub_title_data = [[Paragraph(f"<b>{particular}</b>", styles['section_header'])]]
+    sub_title_table = Table(sub_title_data, colWidths=[content_width])
+    sub_title_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), SECTION_BG),
+        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('BOX', (0, 0), (-1, -1), 0.75, BORDER_COLOR),
+    ]))
+    story.append(sub_title_table)
+
+    # Grid table
+    has_row_labels = any((r.get("label") or "").strip() for r in grid_rows)
+    header_style = ParagraphStyle('GH', parent=styles['cell_bold'], fontSize=8, alignment=TA_CENTER, textColor=WHITE)
+    header_row = ([] if not has_row_labels else [Paragraph("Particulars", header_style)]) + \
+                 [Paragraph(h, header_style) for h in col_headers]
+    grid_data = [header_row]
+    for rIdx, grid_row in enumerate(grid_rows):
+        row_vals = observation[rIdx] if rIdx < len(observation) else []
+        row_data = [] if not has_row_labels else [Paragraph(grid_row.get("label", ""), styles['cell_normal'])]
+        for cIdx in range(len(col_headers)):
+            val = row_vals[cIdx] if cIdx < len(row_vals) else ""
+            row_data.append(Paragraph(str(val) if val is not None else "", styles['cell_center']))
+        grid_data.append(row_data)
+
+    if has_row_labels:
+        label_w = content_width * 0.35
+        val_w = (content_width - label_w) / max(len(col_headers), 1) if col_headers else (content_width - label_w)
+        grid_col_widths = [label_w] + [val_w] * len(col_headers)
+    else:
+        val_w = content_width / max(len(col_headers), 1) if col_headers else content_width
+        grid_col_widths = [val_w] * len(col_headers)
+
+    grid_style = [
+        ('BACKGROUND', (0, 0), (-1, 0), HEADER_BG),
+        ('TEXTCOLOR', (0, 0), (-1, 0), WHITE),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('GRID', (0, 0), (-1, -1), 0.75, BORDER_COLOR),
+        ('ALIGN', (1, 0), (-1, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('FONTSIZE', (0, 0), (-1, -1), 8),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+    ]
+    for i in range(1, len(grid_data)):
+        if i % 2 == 0:
+            grid_style.append(('BACKGROUND', (0, i), (-1, i), LIGHT_GRAY_BG))
+
+    grid_table = Table(grid_data, colWidths=grid_col_widths)
+    grid_table.setStyle(TableStyle(grid_style))
+    story.append(grid_table)
+    story.append(Spacer(1, 8))
+
+
 def _build_section_table(story, section_label, section_title, items, styles):
     """Build a section (A, B, C, D) with its header and data rows."""
     content_width = PAGE_WIDTH - 2 * MARGIN
@@ -225,62 +292,82 @@ def _build_section_table(story, section_label, section_title, items, styles):
     ]))
     story.append(title_table)
 
-    # Column header row
-    col_header_style = ParagraphStyle(
-        'ColHeader', parent=styles['cell_bold'],
-        alignment=TA_CENTER, textColor=WHITE, fontSize=9,
-    )
-    table_data = [[
-        Paragraph("SR. NO.", col_header_style),
-        Paragraph("PARTICULARS", col_header_style),
-        Paragraph("OBSERVATION", col_header_style),
-        Paragraph("REMARKS", col_header_style),
-    ]]
+    # Separate grid rows from regular rows
+    regular_items = [it for it in items if it.get("observationType") != "grid"]
+    grid_items = [it for it in items if it.get("observationType") == "grid"]
 
-    # Data rows
-    for item in items:
-        sr_no = str(item.get("sr_no", item.get("index", "")))
-        if sr_no and sr_no.isdigit() and not item.get("sr_no"):
-            sr_no = str(int(sr_no) + 1)  # Convert 0-based index to 1-based sr_no
-        particular = str(item.get("particular", item.get("check_point", "")))
-        observation = item.get("observation", "")
-        remarks = str(item.get("remarks", ""))
+    if regular_items:
+        # Column header row
+        col_header_style = ParagraphStyle(
+            'ColHeader', parent=styles['cell_bold'],
+            alignment=TA_CENTER, textColor=WHITE, fontSize=9,
+        )
+        table_data = [[
+            Paragraph("SR. NO.", col_header_style),
+            Paragraph("PARTICULARS", col_header_style),
+            Paragraph("OBSERVATION", col_header_style),
+            Paragraph("REMARKS", col_header_style),
+        ]]
 
-        table_data.append([
-            Paragraph(sr_no, styles['cell_center']),
-            Paragraph(particular, styles['cell_normal']),
-            _observation_paragraph(observation, styles),
-            Paragraph(remarks, styles['cell_normal']),
-        ])
+        for item in regular_items:
+            sr_no = str(item.get("sr_no", item.get("index", "")))
+            if sr_no and sr_no.isdigit() and not item.get("sr_no"):
+                sr_no = str(int(sr_no) + 1)
+            particular = str(item.get("particular", item.get("check_point", "")))
+            observation = item.get("observation", "")
+            remarks = str(item.get("remarks", ""))
+            columns = item.get("columns")
+            obs_type = item.get("observationType", "")
 
-    data_table = Table(table_data, colWidths=[sr_col, particulars_col, obs_col, remarks_col])
+            if obs_type == "multi_column" and columns and isinstance(observation, dict):
+                parts = []
+                for col in columns:
+                    val = observation.get(col["key"], col.get("static_value", ""))
+                    parts.append(f"{col['label']}: {val}")
+                obs_cell = Paragraph("  |  ".join(parts), styles['cell_normal'])
+                table_data.append([
+                    Paragraph(sr_no, styles['cell_center']),
+                    Paragraph(particular, styles['cell_normal']),
+                    obs_cell,
+                    Paragraph(remarks, styles['cell_normal']),
+                ])
+            else:
+                obs_cell = _observation_paragraph(observation, styles)
+                table_data.append([
+                    Paragraph(sr_no, styles['cell_center']),
+                    Paragraph(particular, styles['cell_normal']),
+                    obs_cell,
+                    Paragraph(remarks, styles['cell_normal']),
+                ])
 
-    style_cmds = [
-        # Header row styling
-        ('BACKGROUND', (0, 0), (-1, 0), HEADER_BG),
-        ('TEXTCOLOR', (0, 0), (-1, 0), WHITE),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        # Grid
-        ('GRID', (0, 0), (-1, -1), 0.75, BORDER_COLOR),
-        # Alignment
-        ('ALIGN', (0, 0), (0, -1), 'CENTER'),
-        ('ALIGN', (2, 0), (2, -1), 'CENTER'),
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        # Padding
-        ('TOPPADDING', (0, 0), (-1, -1), 6),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-        ('LEFTPADDING', (0, 0), (-1, -1), 6),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-    ]
+        data_table = Table(table_data, colWidths=[sr_col, particulars_col, obs_col, remarks_col])
 
-    # Alternate row background for data rows
-    for i in range(1, len(table_data)):
-        if i % 2 == 0:
-            style_cmds.append(('BACKGROUND', (0, i), (-1, i), LIGHT_GRAY_BG))
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), HEADER_BG),
+            ('TEXTCOLOR', (0, 0), (-1, 0), WHITE),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('GRID', (0, 0), (-1, -1), 0.75, BORDER_COLOR),
+            ('ALIGN', (0, 0), (0, -1), 'CENTER'),
+            ('ALIGN', (2, 0), (2, -1), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]
+        for i in range(1, len(table_data)):
+            if i % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, i), (-1, i), LIGHT_GRAY_BG))
 
-    data_table.setStyle(TableStyle(style_cmds))
-    story.append(data_table)
-    story.append(Spacer(1, 12))
+        data_table.setStyle(TableStyle(style_cmds))
+        story.append(data_table)
+        story.append(Spacer(1, 8))
+
+    # Render each grid row as its own standalone subsection table
+    for item in grid_items:
+        _build_grid_subsection(story, item, styles)
+
+    story.append(Spacer(1, 4))
 
 
 def _build_legend(story, styles):

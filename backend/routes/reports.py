@@ -14,7 +14,7 @@ from db import db, client
 from config import GEMINI_MODEL
 from models import (
     ComparisonReportRequest, CustomQCReportData, CustomQCReportSave,
-    DigitalSignature, ReferenceImageUpdate,
+    DigitalSignature, ReferenceImageUpdate, VerificationStepResponse,
 )
 from services.auth import get_current_user, require_admin, log_operation
 from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
@@ -709,8 +709,6 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             report_data["extraction_done"] = True
         elif existing_extracted:
             report_data["extraction_done"] = True
-        else:
-            background_tasks.add_task(_extract_details_for_qc_report, test_id)
 
     elif report_template and report_template.get("sections"):
         # ---- Old template format (rows have no 'id'/'source') — keyword fallback ----
@@ -783,8 +781,6 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             if existing_extracted.get("status") not in ("error", "skipped"):
                 _merge_extracted_into_report(report_data, existing_extracted)
             report_data["extraction_done"] = True
-        else:
-            background_tasks.add_task(_extract_details_for_qc_report, test_id)
 
     else:
         # ---- Legacy hardcoded path (no template at all) ----
@@ -839,8 +835,6 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             if existing_extracted.get("status") not in ("error", "skipped"):
                 _merge_extracted_into_report(report_data, existing_extracted)
             report_data["extraction_done"] = True
-        else:
-            background_tasks.add_task(_extract_details_for_qc_report, test_id)
 
     return report_data
 
@@ -925,12 +919,17 @@ async def _extract_details_for_qc_report(test_id: str):
             if not sr.get("captured_image_base64"):
                 continue
             step_def = step_defs.get(sr.get("step_id"), {})
+            all_mappings = []
             qm = step_def.get("qc_mapping")
-            if not qm or not isinstance(qm, dict):
-                continue
-            key = (qm.get("section_key"), qm.get("row_id"))
-            if key[0] and key[1]:
-                row_to_steps.setdefault(key, []).append(sr)
+            if isinstance(qm, dict):
+                all_mappings.append(qm)
+            for qm in (step_def.get("qc_mappings") or []):
+                if isinstance(qm, dict):
+                    all_mappings.append(qm)
+            for qm in all_mappings:
+                key = (qm.get("section_key"), qm.get("row_id"))
+                if key[0] and key[1]:
+                    row_to_steps.setdefault(key, []).append(sr)
 
         genai_client = google_genai.Client(api_key=api_key)
         extracted = {}
@@ -942,52 +941,55 @@ async def _extract_details_for_qc_report(test_id: str):
                 for row_def in section_def.get("rows", []):
                     row_labels[(section_def["key"], row_def["id"])] = row_def.get("label", row_def["id"])
 
-            # Drive extraction from steps: each step that has extraction_key in its qc_mapping
+            # Drive extraction from steps: each step that has extraction_key in its qc_mapping(s)
             for step_id, step_def in step_defs.items():
-                qm = step_def.get("qc_mapping")
-                if not qm or not isinstance(qm, dict):
-                    continue
-                extraction_key = qm.get("extraction_key")
-                if not extraction_key:
-                    continue
-                sec_key = qm.get("section_key")
-                row_id = qm.get("row_id")
-                if not sec_key or not row_id:
-                    continue
-                label = row_labels.get((sec_key, row_id), row_id)
-                # Only process step_results that belong to this specific step
-                sr_for_step = [sr for sr in row_to_steps.get((sec_key, row_id), []) if sr.get("step_id") == step_id]
+                all_qm = list(step_def.get("qc_mappings") or [])
+                if not all_qm and step_def.get("qc_mapping"):
+                    all_qm = [step_def["qc_mapping"]]
 
-                for sr in sr_for_step:
-                    store_key = f"{sec_key}__{row_id}__{sr.get('step_id', 'unknown')}"
-                    prompt = (
-                        f"Extract the '{label}' from this image.\n"
-                        f"Return JSON with exactly one key: {{\"{extraction_key}\": \"<value>\"}}.\n"
-                        f"Return only the value as a plain string (no booleans, no descriptions).\n"
-                        f"If not visible or unreadable, return {{\"{extraction_key}\": null}}."
-                    )
-                    try:
-                        img_b64 = sr["captured_image_base64"]
-                        content_parts = [
-                            {"text": prompt},
-                            {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}}
-                        ]
-                        response = genai_client.models.generate_content(
-                            model=GEMINI_MODEL,
-                            contents=[{"parts": content_parts}]
+                for qm in all_qm:
+                    if not isinstance(qm, dict):
+                        continue
+                    extraction_key = qm.get("extraction_key")
+                    if not extraction_key:
+                        continue
+                    sec_key = qm.get("section_key")
+                    row_id = qm.get("row_id")
+                    if not sec_key or not row_id:
+                        continue
+                    label = row_labels.get((sec_key, row_id), row_id)
+                    sr_for_step = [sr for sr in row_to_steps.get((sec_key, row_id), []) if sr.get("step_id") == step_id]
+
+                    for sr in sr_for_step:
+                        store_key = f"{sec_key}__{row_id}__{sr.get('step_id', 'unknown')}"
+                        prompt = (
+                            f"Extract the '{label}' from this image.\n"
+                            f"Return JSON with exactly one key: {{\"{extraction_key}\": \"<value>\"}}.\n"
+                            f"Return only the value as a plain string (no booleans, no descriptions).\n"
+                            f"If not visible or unreadable, return {{\"{extraction_key}\": null}}."
                         )
-                        raw = response.text.strip()
-                        if "```json" in raw:
-                            raw = raw.split("```json")[1].split("```")[0]
-                        elif "```" in raw:
-                            raw = raw.split("```")[1].split("```")[0]
-                        result = _json.loads(raw)
-                        result["_extraction_key"] = extraction_key
-                        extracted[store_key] = result
-                        logger.info(f"[CustomQC] Extracted '{label}' for row {row_id}: {result.get(extraction_key)}")
-                    except Exception as e:
-                        logger.warning(f"[CustomQC] Extraction failed for step '{step_id}' row '{row_id}': {e}")
-                        extracted[store_key] = {"error": str(e), "_extraction_key": extraction_key}
+                        try:
+                            img_b64 = sr["captured_image_base64"]
+                            content_parts = [
+                                {"text": prompt},
+                                {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}}
+                            ]
+                            response = genai_client.models.generate_content(
+                                model=GEMINI_MODEL,
+                                contents=[{"parts": content_parts}]
+                            )
+                            raw = response.text.strip()
+                            if "```json" in raw:
+                                raw = raw.split("```json")[1].split("```")[0]
+                            elif "```" in raw:
+                                raw = raw.split("```")[1].split("```")[0]
+                            result = _json.loads(raw)
+                            result["_extraction_key"] = extraction_key
+                            extracted[store_key] = result
+                            logger.info(f"[CustomQC] Extracted '{label}' for row {row_id}: {result.get(extraction_key)}")
+                        except Exception as e:
+                            logger.warning(f"[CustomQC] Extraction failed for step '{step_id}' row '{row_id}': {e}")
+                            extracted[store_key] = {"error": str(e), "_extraction_key": extraction_key}
         else:
             # Legacy extraction for old-format templates
             for sr in step_results:
@@ -1028,6 +1030,21 @@ async def _extract_details_for_qc_report(test_id: str):
             {"id": test_id},
             {"$set": {"custom_qc_extracted": {"status": "error", "reason": str(e)}}}
         )
+
+
+@router.post("/tests/{test_id}/custom-qc-report/extract")
+async def trigger_ai_extraction(test_id: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    """Manually trigger AI extraction for this test session's QC report."""
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0, "id": 1})
+    if not session:
+        raise HTTPException(status_code=404, detail="Test session not found")
+    # Clear any previous extraction so it re-runs fresh
+    await db.test_sessions.update_one(
+        {"id": test_id},
+        {"$unset": {"custom_qc_extracted": ""}}
+    )
+    background_tasks.add_task(_extract_details_for_qc_report, test_id)
+    return {"status": "started"}
 
 
 @router.get("/tests/{test_id}/custom-qc-report/extraction-status")

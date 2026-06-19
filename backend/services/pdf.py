@@ -44,7 +44,7 @@ def format_datetime_ist(iso_string):
         dt = datetime.fromisoformat(iso_string.replace('Z', '+00:00'))
         ist = pytz_timezone('Asia/Kolkata')
         dt_ist = dt.astimezone(ist)
-        return dt_ist.strftime('%d/%m/%Y %H:%M:%S IST')
+        return dt_ist.strftime('%d-%m-%Y %H:%M:%S IST')
     except Exception:
         return iso_string[:19].replace('T', ' ')
 
@@ -58,7 +58,7 @@ def format_date_ist(iso_string):
         dt = datetime.fromisoformat(iso_string.replace('Z', '+00:00'))
         ist = pytz_timezone('Asia/Kolkata')
         dt_ist = dt.astimezone(ist)
-        return dt_ist.strftime('%d/%m/%Y')
+        return dt_ist.strftime('%d-%m-%Y')
     except Exception:
         return iso_string[:10]
 

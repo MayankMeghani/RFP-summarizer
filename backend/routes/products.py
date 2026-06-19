@@ -90,13 +90,18 @@ async def _get_qc_template_coverage(type_id: str) -> dict:
     mapped_rows = set()
     if product_ids:
         steps = await db.verification_steps.find(
-            {"product_id": {"$in": product_ids}, "qc_mapping": {"$exists": True, "$ne": None}},
-            {"_id": 0, "qc_mapping": 1}
+            {"product_id": {"$in": product_ids}},
+            {"_id": 0, "qc_mapping": 1, "qc_mappings": 1}
         ).to_list(2000)
         for s in steps:
+            # single mapping
             qm = s.get("qc_mapping")
             if isinstance(qm, dict) and qm.get("section_key") and qm.get("row_id"):
                 mapped_rows.add((qm["section_key"], qm["row_id"]))
+            # multiple mappings
+            for qm in (s.get("qc_mappings") or []):
+                if isinstance(qm, dict) and qm.get("section_key") and qm.get("row_id"):
+                    mapped_rows.add((qm["section_key"], qm["row_id"]))
 
     covered, missing, non_step_rows = [], [], []
     for section in template.get("sections", []):

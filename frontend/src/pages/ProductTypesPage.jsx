@@ -54,6 +54,8 @@ const normalizeTemplateRow = (row, sectionKey, idx) => ({
   separator: row.separator !== undefined ? row.separator : ", ",
   session_field: row.session_field || "",
   static_value: row.static_value || "",
+  columns: row.columns || null,
+  grid_config: row.grid_config || null,
 });
 
 const DEFAULT_GENERAL_FIELDS = [
@@ -81,7 +83,29 @@ const makeNewRow = (sectionKey, existingRows) => ({
   separator: ", ",
   session_field: "",
   static_value: "",
+  columns: null,
+  grid_config: null,
 });
+
+const makeDefaultGrid = (rows, cols) => ({
+  col_headers: Array.from({ length: cols }, (_, i) => `Column ${i + 1}`),
+  rows: Array.from({ length: rows }, (_, i) => ({
+    label: "",
+    defaults: Array(cols).fill(""),
+  })),
+});
+
+const resizeGrid = (gc, newRows, newCols) => {
+  const col_headers = Array.from({ length: newCols }, (_, i) => gc.col_headers?.[i] ?? `Column ${i + 1}`);
+  const rows = Array.from({ length: newRows }, (_, i) => {
+    const existing = gc.rows?.[i];
+    return {
+      label: existing?.label ?? "",
+      defaults: Array.from({ length: newCols }, (_, j) => existing?.defaults?.[j] ?? ""),
+    };
+  });
+  return { col_headers, rows };
+};
 
 const normalizeTemplate = (template) => {
   if (!template) return null;
@@ -196,7 +220,7 @@ export default function ProductTypesPage() {
     if (formData.report_template) {
       for (const section of formData.report_template.sections || []) {
         for (const row of section.rows || []) {
-          if (!row.label?.trim()) {
+          if (!row.label?.trim() && row.observationType !== "grid") {
             toast.error(`Section "${section.title}" has a row with an empty label`);
             return;
           }
@@ -802,20 +826,33 @@ export default function ProductTypesPage() {
                               />
                               <Select
                                 value={row.observationType || "symbol"}
-                                onValueChange={(val) => updateRow(sIdx, rIdx, { observationType: val })}
+                                onValueChange={(val) => {
+                                  const changes = { observationType: val };
+                                  if (val === "grid") {
+                                    changes.source = "manual";
+                                    changes.columns = null;
+                                    if (!row.grid_config) changes.grid_config = makeDefaultGrid(3, 3);
+                                  } else {
+                                    if (row.observationType === "grid") {
+                                      changes.source = "step_result";
+                                      changes.grid_config = null;
+                                    }
+                                    changes.columns = null;
+                                  }
+                                  updateRow(sIdx, rIdx, changes);
+                                }}
                               >
-                                <SelectTrigger className="h-7 w-[96px] text-xs shrink-0"><SelectValue /></SelectTrigger>
+                                <SelectTrigger className="h-7 w-[110px] text-xs shrink-0"><SelectValue /></SelectTrigger>
                                 <SelectContent>
                                   <SelectItem value="symbol">Pass/Fail</SelectItem>
                                   <SelectItem value="text">Text</SelectItem>
-                                  <SelectItem value="packing">Packing</SelectItem>
-                                  <SelectItem value="touchup">Touch Up</SelectItem>
-                                  <SelectItem value="inclusion">Included</SelectItem>
+                                  <SelectItem value="grid">Grid</SelectItem>
                                 </SelectContent>
                               </Select>
                               <Select
-                                value={row.source || "step_result"}
+                                value={row.observationType === "grid" ? "manual" : (row.source || "step_result")}
                                 onValueChange={(val) => updateRow(sIdx, rIdx, { source: val })}
+                                disabled={row.observationType === "grid"}
                               >
                                 <SelectTrigger className="h-7 w-[140px] text-xs shrink-0"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -837,6 +874,12 @@ export default function ProductTypesPage() {
                                       <div className="text-xs text-muted-foreground">Always shows the same value in every report</div>
                                     </div>
                                   </SelectItem>
+                                  <SelectItem value="manual">
+                                    <div>
+                                      <div className="font-medium">Manual Entry</div>
+                                      <div className="text-xs text-muted-foreground">QC engineer fills in at report time</div>
+                                    </div>
+                                  </SelectItem>
                                 </SelectContent>
                               </Select>
                               <Button
@@ -849,7 +892,96 @@ export default function ProductTypesPage() {
 
                             {/* Line 2: source-specific fields */}
                             <div className="ml-5 flex items-center gap-3 flex-wrap">
-                              {(row.source || "step_result") === "step_result" && (
+                              {row.observationType === "grid" ? (
+                                <div className="w-full space-y-2">
+                                  {/* Grid size controls */}
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <Label className="text-xs text-muted-foreground">Rows</Label>
+                                    <Input
+                                      type="number" min="1" max="10"
+                                      value={row.grid_config?.rows?.length ?? 3}
+                                      onChange={(e) => {
+                                        const n = Math.min(10, Math.max(1, parseInt(e.target.value) || 1));
+                                        updateRow(sIdx, rIdx, { grid_config: resizeGrid(row.grid_config || {}, n, row.grid_config?.col_headers?.length ?? 3) });
+                                      }}
+                                      className="h-6 text-xs w-14"
+                                    />
+                                    <Label className="text-xs text-muted-foreground">× Cols</Label>
+                                    <Input
+                                      type="number" min="1" max="5"
+                                      value={row.grid_config?.col_headers?.length ?? 3}
+                                      onChange={(e) => {
+                                        const n = Math.min(5, Math.max(1, parseInt(e.target.value) || 1));
+                                        updateRow(sIdx, rIdx, { grid_config: resizeGrid(row.grid_config || {}, row.grid_config?.rows?.length ?? 3, n) });
+                                      }}
+                                      className="h-6 text-xs w-14"
+                                    />
+                                    <span className="text-xs text-muted-foreground">(max 10 × 5)</span>
+                                  </div>
+
+                                  {/* Grid editor table */}
+                                  {row.grid_config && (
+                                    <div className="overflow-x-auto rounded border bg-background">
+                                      <table className="text-xs border-collapse w-full">
+                                        <thead>
+                                          <tr className="bg-muted/60">
+                                            <th className="border-r border-b px-2 py-1 text-left font-medium w-32 text-muted-foreground">Row Label</th>
+                                            {(row.grid_config.col_headers || []).map((hdr, cIdx) => (
+                                              <th key={cIdx} className="border-r border-b px-1 py-1">
+                                                <Input
+                                                  value={hdr}
+                                                  onChange={(e) => {
+                                                    const col_headers = [...row.grid_config.col_headers];
+                                                    col_headers[cIdx] = e.target.value;
+                                                    updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, col_headers } });
+                                                  }}
+                                                  placeholder={`Col ${cIdx + 1}`}
+                                                  className="h-6 text-xs border-0 bg-transparent p-0 font-medium min-w-[80px]"
+                                                />
+                                              </th>
+                                            ))}
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {(row.grid_config.rows || []).map((gridRow, rI) => (
+                                            <tr key={rI} className={rI % 2 === 1 ? "bg-muted/20" : ""}>
+                                              <td className="border-r border-b px-1 py-1">
+                                                <Input
+                                                  value={gridRow.label || ""}
+                                                  onChange={(e) => {
+                                                    const rows = [...row.grid_config.rows];
+                                                    rows[rI] = { ...rows[rI], label: e.target.value };
+                                                    updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
+                                                  }}
+                                                  placeholder={`Row ${rI + 1}`}
+                                                  className="h-6 text-xs border-0 bg-transparent p-0 min-w-[100px]"
+                                                />
+                                              </td>
+                                              {(gridRow.defaults || []).map((defVal, cI) => (
+                                                <td key={cI} className="border-r border-b px-1 py-1">
+                                                  <Input
+                                                    value={defVal || ""}
+                                                    onChange={(e) => {
+                                                      const rows = [...row.grid_config.rows];
+                                                      const defaults = [...(rows[rI].defaults || [])];
+                                                      defaults[cI] = e.target.value;
+                                                      rows[rI] = { ...rows[rI], defaults };
+                                                      updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
+                                                    }}
+                                                    placeholder="default…"
+                                                    className="h-6 text-xs border-0 bg-transparent p-0 min-w-[60px]"
+                                                  />
+                                                </td>
+                                              ))}
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
+                                  <p className="text-xs text-muted-foreground">Pre-fill default values in the grid. Empty cells → QC engineer fills at report time.</p>
+                                </div>
+                              ) : (row.source || "step_result") === "step_result" ? (
                                 <>
                                   {row.observationType === "text" && (
                                     <div className="flex items-center gap-1">
@@ -870,15 +1002,11 @@ export default function ProductTypesPage() {
                                     <Label className="text-xs text-muted-foreground">Required (must map a step)</Label>
                                   </div>
                                 </>
-                              )}
-
-                              {(row.source || "step_result") === "session_field" && (
+                              ) : (row.source || "step_result") === "session_field" ? (
                                 <span className="text-xs text-muted-foreground italic">
                                   Mapped to a test input field when adding a product
                                 </span>
-                              )}
-
-                              {(row.source || "step_result") === "static" && (
+                              ) : (row.source || "step_result") === "static" ? (
                                 <div className="flex items-center gap-1.5">
                                   <Label className="text-xs text-muted-foreground whitespace-nowrap">Fixed value</Label>
                                   <Input
@@ -888,7 +1016,7 @@ export default function ProductTypesPage() {
                                     className="h-6 text-xs w-44"
                                   />
                                 </div>
-                              )}
+                              ) : null}
                             </div>
                           </div>
                         ))}

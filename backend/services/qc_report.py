@@ -101,6 +101,8 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             row_id = row_def["id"]
             obs_type = row_def.get("observationType", "symbol")
             source = row_def.get("source", "step_result")
+            columns = row_def.get("columns") if obs_type == "multi_column" else None
+            grid_config = row_def.get("grid_config") if obs_type == "grid" else None
             obs = ""
             if source == "static":
                 obs = str(row_def.get("static_value") or "")
@@ -109,6 +111,13 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                             row_def.get("session_field") or \
                             re.sub(r'[^a-z0-9]+', '_', row_def.get("label", "").lower()).strip('_')
                 obs = _get_session_field_value(session, field_key, row_def.get("value_map"))
+            elif obs_type == "multi_column" and columns:
+                obs = {col["key"]: col.get("static_value", "") for col in columns if col.get("key")}
+            elif obs_type == "grid" and grid_config:
+                obs = [
+                    [(cell or "") for cell in (row_g.get("defaults") or [])]
+                    for row_g in (grid_config.get("rows") or [])
+                ]
             rows.append({
                 "id": row_id,
                 "check_point": row_def.get("label", ""),
@@ -118,6 +127,8 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                 "source": source,
                 "required": bool(row_def.get("required", False)),
                 "_separator": row_def.get("separator", ", "),
+                "_columns": columns,
+                "_grid_config": grid_config,
             })
             key = (sec_key, row_id)
             if source == "step_result":
@@ -125,7 +136,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                     text_acc[key] = []
                 elif obs_type in ("packing", "touchup", "inclusion"):
                     packing_acc[key] = ""
-                else:
+                elif obs_type not in ("multi_column", "grid"):
                     symbol_acc[key] = None
         section_rows[sec_key] = rows
 
@@ -195,16 +206,24 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             if row["source"] == "step_result":
                 key = (sec_key, row["id"])
                 obs_type = row["observationType"]
-                if obs_type == "text":
+                if obs_type in ("multi_column", "grid"):
+                    configured = True  # manual entry row — always considered configured
+                elif obs_type == "text":
                     row["observation"] = row["_separator"].join(text_acc.get(key, []))
+                    configured = bool(row["observation"])
+                    if not configured and row.get("required"):
+                        row["observation"] = "Not Applicable"
                 elif obs_type in ("packing", "touchup", "inclusion"):
                     row["observation"] = packing_acc.get(key, "")
+                    configured = bool(row["observation"])
+                    if not configured and row.get("required"):
+                        row["observation"] = "Not Applicable"
                 else:
                     row["observation"] = symbol_acc.get(key) or ""
-                configured = bool(row["observation"])
-                if not configured and row.get("required"):
-                    row["observation"] = "/" if obs_type == "symbol" else "Not Applicable"
-            clean.append({
+                    configured = bool(row["observation"])
+                    if not configured and row.get("required"):
+                        row["observation"] = "/"
+            out = {
                 "id": row["id"],
                 "check_point": row["check_point"],
                 "observation": row["observation"],
@@ -213,7 +232,12 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                 "source": row["source"],
                 "required": bool(row.get("required", False)),
                 "configured": configured,
-            })
+            }
+            if row.get("_columns") is not None:
+                out["columns"] = row["_columns"]
+            if row.get("_grid_config") is not None:
+                out["grid_config"] = row["_grid_config"]
+            clean.append(out)
         result[sec_key] = clean
     return result
 

@@ -27,6 +27,17 @@ else:
 # Create the main app
 app = FastAPI(title="Product Verification System")
 
+def _custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+    schema = get_openapi(title=app.title, version="1.0.0", routes=app.routes)
+    schema["openapi"] = "3.0.3"
+    app.openapi_schema = schema
+    return schema
+
+app.openapi = _custom_openapi
+
 @app.on_event("startup")
 async def startup():
     await verify_db_access()
