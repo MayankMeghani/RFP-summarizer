@@ -170,14 +170,22 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             if obs_type == "text":
                 extraction_key = qc_map.get("extraction_key") or ""
                 dv = ai_analysis.get("detected_values") or {}
+                _skip = {"true", "false", "none", "null"}
                 extracted_parts = []
+                # Try specific extraction_key(s) first
                 if extraction_key and isinstance(dv, dict):
                     for ek in [k.strip() for k in extraction_key.split(",") if k.strip()]:
                         raw = dv.get(ek)
                         if raw is not None:
                             raw_str = str(raw).strip()
-                            if raw_str and raw_str.lower() not in ("true", "false", "none", "null"):
+                            if raw_str and raw_str.lower() not in _skip:
                                 extracted_parts.append(raw_str)
+                # Fallback: if no value found (key missing or not configured) show all detected fields
+                if not extracted_parts and isinstance(dv, dict):
+                    for k, v in dv.items():
+                        raw_str = str(v).strip() if v is not None else ""
+                        if raw_str and raw_str.lower() not in _skip:
+                            extracted_parts.append(f"{k}: {raw_str}")
                 val = "; ".join(extracted_parts) if extracted_parts else (ocr_text or None)
                 if val:
                     existing = text_acc.get(key, [])

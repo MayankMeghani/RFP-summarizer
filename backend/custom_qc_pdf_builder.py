@@ -16,6 +16,23 @@ from reportlab.platypus import (
 
 logger = logging.getLogger(__name__)
 
+
+def _fmt_date(raw: str) -> str:
+    """Convert YYYY-MM-DD (HTML date input) or any ISO date to DD MM YYYY."""
+    if not raw:
+        return ""
+    try:
+        from datetime import datetime
+        for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(raw.strip(), fmt).strftime("%d-%m-%Y")
+            except ValueError:
+                continue
+    except Exception:
+        pass
+    return raw
+
+
 # Page dimensions
 PAGE_WIDTH, PAGE_HEIGHT = A4
 MARGIN = 40
@@ -127,23 +144,47 @@ def _observation_paragraph(text, styles):
 
 
 def _build_header(story, styles, report_data=None):
-    """Build the company name and report title header block."""
-    company = ((report_data or {}).get("company") or "AXIS SOLUTIONS LIMITED").upper()
-    title = ((report_data or {}).get("report_title") or "WATER ANALYSER SYSTEM INSPECTION REPORT").upper()
-    header_data = [
-        [Paragraph(company, styles['company_name'])],
-        [Paragraph(title, styles['report_title'])],
-    ]
+    """Build the company name and report title header block with Doc No. top-right."""
+    rd = report_data or {}
+    tmpl = rd.get("report_template") or {}
+    company = (rd.get("company") or tmpl.get("company") or "AXIS SOLUTIONS LIMITED").upper()
+    title = (rd.get("report_title") or tmpl.get("title") or "SYSTEM INSPECTION REPORT").upper()
+    doc_no = rd.get("doc_no") or tmpl.get("doc_no") or ""
+
+    doc_no_style = ParagraphStyle(
+        'DocNo', parent=styles['footer'],
+        fontSize=8, fontName='Helvetica',
+        textColor=WHITE, alignment=TA_RIGHT,
+    )
+
     content_width = PAGE_WIDTH - 2 * MARGIN
-    header_table = Table(header_data, colWidths=[content_width])
+    side_w = content_width * 0.25
+
+    # Row 0: empty left | company centre | doc no right
+    # Row 1: empty left | title centre   | empty right
+    header_data = [
+        [
+            Paragraph("", styles['company_name']),
+            Paragraph(company, styles['company_name']),
+            Paragraph(f"Doc No. {doc_no}" if doc_no else "", doc_no_style),
+        ],
+        [
+            Paragraph("", styles['report_title']),
+            Paragraph(title, styles['report_title']),
+            Paragraph("", doc_no_style),
+        ],
+    ]
+    header_table = Table(header_data, colWidths=[side_w, content_width - 2 * side_w, side_w])
     header_table.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, -1), HEADER_BG),
         ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('ALIGN', (2, 0), (2, -1), 'RIGHT'),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (0, 0), 14),
-        ('BOTTOMPADDING', (0, 0), (0, 0), 4),
-        ('TOPPADDING', (0, 1), (0, 1), 2),
-        ('BOTTOMPADDING', (0, 1), (0, 1), 12),
+        ('TOPPADDING', (0, 0), (-1, 0), 14),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 4),
+        ('TOPPADDING', (0, 1), (-1, 1), 2),
+        ('BOTTOMPADDING', (0, 1), (-1, 1), 12),
+        ('RIGHTPADDING', (2, 0), (2, -1), 8),
         ('BOX', (0, 0), (-1, -1), 1.5, BORDER_COLOR),
     ]))
     story.append(header_table)
@@ -171,7 +212,7 @@ def _build_general_details(story, general_details, styles):
 
     rows = [
         ("Quality Control Engineer", general_details.get("qc_engineer", "")),
-        ("Date of Inspection", general_details.get("date_of_inspection", "")),
+        ("Date of Inspection", _fmt_date(general_details.get("date_of_inspection", ""))),
         ("Customer Name", general_details.get("customer_name", "")),
         ("Customer PO / WO No & Date", general_details.get("customer_po_wo", "")),
         ("ASL SO No. & Date", general_details.get("asl_so_no", "")),

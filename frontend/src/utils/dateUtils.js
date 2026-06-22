@@ -18,7 +18,7 @@ export function formatDateTimeIST(isoString) {
     const minutes = String(istDate.getUTCMinutes()).padStart(2, '0');
     const seconds = String(istDate.getUTCSeconds()).padStart(2, '0');
     
-    return `${day}/${month}/${year} ${hours}:${minutes}:${seconds} IST`;
+    return `${day}-${month}-${year} ${hours}:${minutes}:${seconds} IST`;
   } catch {
     return isoString;
   }
@@ -39,7 +39,7 @@ export function formatDateIST(isoString) {
     const month = String(istDate.getUTCMonth() + 1).padStart(2, '0');
     const year = istDate.getUTCFullYear();
     
-    return `${day}/${month}/${year}`;
+    return `${day}-${month}-${year}`;
   } catch {
     return isoString;
   }

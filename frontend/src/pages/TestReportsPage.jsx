@@ -279,7 +279,7 @@ export default function TestReportsPage() {
                     <PopoverTrigger asChild>
                       <Button variant="outline" className="w-[130px] justify-start text-left font-normal">
                         <CalendarIcon className="mr-2 h-4 w-4" />
-                        {dateFrom ? format(dateFrom, "dd/MM/yyyy") : "Pick date"}
+                        {dateFrom ? format(dateFrom, "dd-MM-yyyy") : "Pick date"}
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0">
@@ -298,7 +298,7 @@ export default function TestReportsPage() {
                     <PopoverTrigger asChild>
                       <Button variant="outline" className="w-[130px] justify-start text-left font-normal">
                         <CalendarIcon className="mr-2 h-4 w-4" />
-                        {dateTo ? format(dateTo, "dd/MM/yyyy") : "Pick date"}
+                        {dateTo ? format(dateTo, "dd-MM-yyyy") : "Pick date"}
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0">
