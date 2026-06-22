@@ -43,6 +43,7 @@ export default function TesterDashboard() {
   const { user, token } = useAuth();
   const navigate = useNavigate();
   const [products, setProducts] = useState([]);
+  const [productTypes, setProductTypes] = useState([]);
   const [myTests, setMyTests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showNewTest, setShowNewTest] = useState(false);
@@ -61,12 +62,14 @@ export default function TesterDashboard() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [productsRes, testsRes] = await Promise.all([
+        const [productsRes, testsRes, typesRes] = await Promise.all([
           axios.get(`${API}/products`, { headers }),
-          axios.get(`${API}/tests`, { headers })
+          axios.get(`${API}/tests`, { headers }),
+          axios.get(`${API}/product-types`, { headers }),
         ]);
         setProducts(productsRes.data);
         setMyTests(testsRes.data);
+        setProductTypes(typesRes.data);
         if (productsRes.data.length > 0) {
           setNewTest(prev => ({ ...prev, product_id: productsRes.data[0].id, custom_values: {} }));
         }
@@ -96,7 +99,7 @@ export default function TesterDashboard() {
       toast.error("Please select power supply");
       return;
     }
-    const requiredFields = (selectedProduct?.test_input_fields || []).filter(f => f.required);
+    const requiredFields = testInputFields.filter(f => f.required);
     for (const field of requiredFields) {
       if (!newTest.custom_values[field.key] && newTest.custom_values[field.key] !== 0) {
         toast.error(`${field.label} is required`);
@@ -140,6 +143,8 @@ export default function TesterDashboard() {
   };
 
   const selectedProduct = products.find(p => p.id === newTest.product_id);
+  const selectedProductType = productTypes.find(t => t.id === selectedProduct?.product_type_id);
+  const testInputFields = selectedProductType?.default_test_input_fields || [];
   const inProgressTests = myTests.filter(t => t.status === "in_progress");
   const completedTests = myTests.filter(t => t.status !== "in_progress");
 
@@ -241,10 +246,10 @@ export default function TesterDashboard() {
                 </div>
               )}
 
-              {selectedProduct && selectedProduct.test_input_fields && selectedProduct.test_input_fields.length > 0 && (
+              {testInputFields.length > 0 && (
                 <div className="space-y-3 border-t pt-3">
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Verification Parameters</p>
-                  {selectedProduct.test_input_fields.map((field) => (
+                  {testInputFields.map((field) => (
                     <div key={field.key} className="space-y-1">
                       <Label htmlFor={`custom-${field.key}`} className="flex items-center gap-1">
                         {field.label}
