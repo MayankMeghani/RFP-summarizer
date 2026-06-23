@@ -91,6 +91,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
     symbol_acc = {}   # -> worst symbol string
     text_acc = {}     # -> list of unique text values
     packing_acc = {}  # -> worst packing/touchup/inclusion string
+    step_hit_keys = set()  # keys touched by at least one executed step result
 
     # Build row state from template — static + session_field filled immediately
     section_rows = {}  # section_key -> ordered list of row dicts
@@ -166,6 +167,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
 
             obs_type = target["observationType"]
             key = (sec_key, row_id)
+            step_hit_keys.add(key)
 
             if obs_type == "text":
                 extraction_key = qc_map.get("extraction_key") or ""
@@ -218,8 +220,9 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                     configured = True  # manual entry row — always considered configured
                 elif obs_type == "text":
                     row["observation"] = row["_separator"].join(text_acc.get(key, []))
-                    configured = bool(row["observation"])
-                    if not configured and row.get("required"):
+                    # Configured if text extracted OR step was executed (mapping hit at runtime)
+                    configured = bool(row["observation"]) or key in step_hit_keys
+                    if not row["observation"] and row.get("required"):
                         row["observation"] = "Not Applicable"
                 elif obs_type in ("packing", "touchup", "inclusion"):
                     row["observation"] = packing_acc.get(key, "")
