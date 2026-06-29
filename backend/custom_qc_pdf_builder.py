@@ -358,7 +358,7 @@ def _build_grid_subsection(story, item, styles):
     story.append(Spacer(1, 10))
 
 
-def _build_section_table(story, section_label, section_title, items, styles):
+def _build_section_table(story, section_label, section_title, items, styles, show_required_value_column=False):
     content_width = PAGE_WIDTH - 2 * MARGIN
 
     sr_col       = 40
@@ -381,20 +381,27 @@ def _build_section_table(story, section_label, section_title, items, styles):
             'ColHdr', parent=styles['cell_bold'],
             alignment=TA_CENTER, textColor=WHITE, fontSize=9,
         )
-        table_data = [[
-            Paragraph("SR. NO.",      col_hdr_style),
-            Paragraph("PARTICULARS",  col_hdr_style),
-            Paragraph("OBSERVATION",  col_hdr_style),
-            Paragraph("REMARKS",      col_hdr_style),
-        ]]
+        if show_required_value_column:
+            req_val_col   = 90
+            eff_parts_col = parts_col - req_val_col
+        else:
+            req_val_col   = 0
+            eff_parts_col = parts_col
+
+        hdr_row = [Paragraph("SR. NO.", col_hdr_style), Paragraph("PARTICULARS", col_hdr_style)]
+        if show_required_value_column:
+            hdr_row.append(Paragraph("REQUIRED VALUE", col_hdr_style))
+        hdr_row += [Paragraph("OBSERVATION", col_hdr_style), Paragraph("REMARKS", col_hdr_style)]
+        table_data = [hdr_row]
 
         for item in regular_items:
-            sr_no      = str(item.get("sr_no", item.get("index", "")))
-            particular = str(item.get("particular", item.get("check_point", "")))
-            observation= item.get("observation", "")
-            remarks    = str(item.get("remarks", ""))
-            columns    = item.get("columns")
-            obs_type   = item.get("observationType", "")
+            sr_no       = str(item.get("sr_no", item.get("index", "")))
+            particular  = str(item.get("particular", item.get("check_point", "")))
+            observation = item.get("observation", "")
+            remarks     = str(item.get("remarks", ""))
+            req_val     = str(item.get("required_value", "") or "")
+            columns     = item.get("columns")
+            obs_type    = item.get("observationType", "")
 
             if obs_type == "multi_column" and columns and isinstance(observation, dict):
                 parts = []
@@ -402,33 +409,35 @@ def _build_section_table(story, section_label, section_title, items, styles):
                     val = observation.get(col["key"], col.get("static_value", ""))
                     parts.append(f"{col['label']}: {val}")
                 obs_cell = Paragraph("  |  ".join(parts), styles['cell_normal'])
-                table_data.append([
-                    Paragraph(sr_no,      styles['cell_center']),
-                    Paragraph(particular, styles['cell_normal']),
-                    obs_cell,
-                    Paragraph(remarks,    styles['cell_normal']),
-                ])
+                row = [Paragraph(sr_no, styles['cell_center']), Paragraph(particular, styles['cell_normal'])]
+                if show_required_value_column:
+                    row.append(Paragraph(req_val, styles['cell_center']))
+                row += [obs_cell, Paragraph(remarks, styles['cell_normal'])]
+                table_data.append(row)
             else:
-                table_data.append([
-                    Paragraph(sr_no,      styles['cell_center']),
-                    Paragraph(particular, styles['cell_normal']),
-                    _observation_paragraph(observation, styles),
-                    Paragraph(remarks,    styles['cell_normal']),
-                ])
+                row = [Paragraph(sr_no, styles['cell_center']), Paragraph(particular, styles['cell_normal'])]
+                if show_required_value_column:
+                    row.append(Paragraph(req_val, styles['cell_center']))
+                row += [_observation_paragraph(observation, styles), Paragraph(remarks, styles['cell_normal'])]
+                table_data.append(row)
 
-        dt = Table(table_data, colWidths=[sr_col, parts_col, obs_col, remarks_col])
+        col_widths = [sr_col, eff_parts_col] + ([req_val_col] if show_required_value_column else []) + [obs_col, remarks_col]
+        dt = Table(table_data, colWidths=col_widths)
+        obs_col_idx = 3 if show_required_value_column else 2
         style_cmds = [
             ('BACKGROUND', (0, 0), (-1, 0), TABLE_HEADER_BG),
             ('TEXTCOLOR',  (0, 0), (-1, 0), WHITE),
             ('GRID',       (0, 0), (-1, -1), 0.5,  BORDER_COLOR),
             ('ALIGN',      (0, 0), (0, -1), 'CENTER'),
-            ('ALIGN',      (2, 0), (2, -1), 'CENTER'),
+            ('ALIGN',      (obs_col_idx, 0), (obs_col_idx, -1), 'CENTER'),
             ('VALIGN',     (0, 0), (-1, -1), 'MIDDLE'),
             ('TOPPADDING',    (0, 0), (-1, -1), 6),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
             ('LEFTPADDING',   (0, 0), (-1, -1), 6),
             ('RIGHTPADDING',  (0, 0), (-1, -1), 6),
         ]
+        if show_required_value_column:
+            style_cmds.append(('ALIGN', (2, 0), (2, -1), 'CENTER'))
         # for i in range(2, len(table_data), 2):
         #     style_cmds.append(('BACKGROUND', (0, i), (-1, i), ALT_ROW_BG))
         dt.setStyle(TableStyle(style_cmds))
@@ -639,7 +648,8 @@ def build_custom_qc_report(
             section_title = (section_def.get("title") or section_key).upper()
             section_items = sections.get(section_key, [])
             label = section_labels[s_idx] if s_idx < 26 else str(s_idx + 1)
-            _build_section_table(story, label, section_title, section_items, styles)
+            show_req_val = bool(section_def.get("show_required_value_column", False))
+            _build_section_table(story, label, section_title, section_items, styles, show_req_val)
     else:
         _build_section_table(story, "A", "MECHANICAL DETAILS & TEST",  report_data.get("mechanical", []),  styles)
         _build_section_table(story, "B", "ELECTRICAL DETAILS & TEST",  report_data.get("electrical", []),  styles)

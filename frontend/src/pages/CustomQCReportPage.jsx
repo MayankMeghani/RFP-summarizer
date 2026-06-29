@@ -210,6 +210,7 @@ export default function CustomQCReportPage() {
       result[key] = {
         title: sectionDef.title,
         backendKey: sectionDef.key,
+        show_required_value_column: sectionDef.show_required_value_column ?? false,
         rows: (apiSections[sectionDef.key] || []).map((row, idx) => {
           const obsType = row.observationType || sectionDef.rows?.[idx]?.observationType || "symbol";
           const gc = row.grid_config || sectionDef.rows?.[idx]?.grid_config || null;
@@ -231,6 +232,7 @@ export default function CustomQCReportPage() {
             configured: row.configured !== undefined ? row.configured : true,
             observation,
             remarks: row.remarks || "",
+            required_value: row.required_value ?? sectionDef.rows?.[idx]?.required_value ?? "",
             columns: row.columns || null,
             grid_config: gc,
           };
@@ -349,6 +351,7 @@ export default function CustomQCReportPage() {
             check_point: row.particulars,
             observation: row.observation ?? "",
             remarks: row.remarks || "",
+            required_value: row.required_value ?? "",
             observationType: row.observationType || "symbol",
             index: idx,
           };
@@ -474,6 +477,7 @@ export default function CustomQCReportPage() {
   const renderSectionTable = (sectionKey, section) => {
     const regularRows = section.rows.filter((r) => r.observationType !== "grid");
     const gridRows = section.rows.filter((r) => r.observationType === "grid" && r.grid_config);
+    const showReqVal = !!section.show_required_value_column;
 
     return (
     <Card key={sectionKey}>
@@ -487,9 +491,10 @@ export default function CustomQCReportPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[50px]">SR. NO.</TableHead>
-                <TableHead className="w-[280px]">PARTICULARS</TableHead>
-                <TableHead className="w-[40%]">OBSERVATION</TableHead>
-                <TableHead className="w-[30%]">REMARKS</TableHead>
+                <TableHead className="w-[220px]">PARTICULARS</TableHead>
+                {showReqVal && <TableHead className="w-[20%]">REQUIRED VALUE</TableHead>}
+                <TableHead className="w-[35%]">OBSERVATION</TableHead>
+                <TableHead className="w-[20%]">REMARKS</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -505,6 +510,20 @@ export default function CustomQCReportPage() {
                       {isMissing && <span className="text-xs text-amber-600 font-medium">• not configured</span>}
                     </div>
                   </TableCell>
+                  {showReqVal && (
+                  <TableCell>
+                    {row.required_value !== undefined && row.required_value !== "" ? (
+                      <span className="text-sm">{row.required_value}</span>
+                    ) : (
+                      <Input
+                        value={row.required_value ?? ""}
+                        onChange={(e) => updateSectionRow(sectionKey, idx, "required_value", e.target.value)}
+                        placeholder="—"
+                        className="w-full min-w-[120px] h-8 text-sm"
+                      />
+                    )}
+                  </TableCell>
+                  )}
                   <TableCell colSpan={row.columns ? 2 : 1}>
                     {row.columns ? (
                       <div className="flex flex-wrap gap-3">

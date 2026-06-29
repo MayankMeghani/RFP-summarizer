@@ -83,6 +83,7 @@ const makeNewRow = (sectionKey, existingRows) => ({
   separator: ", ",
   session_field: "",
   static_value: "",
+  required_value: "",
   columns: null,
   grid_config: null,
 });
@@ -812,6 +813,18 @@ export default function ProductTypesPage() {
                             placeholder="key"
                             className="h-7 text-xs font-mono w-28"
                           />
+                          <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
+                            <Switch
+                              checked={!!section.show_required_value_column}
+                              onCheckedChange={(val) => {
+                                const updated = [...formData.report_template.sections];
+                                updated[sIdx] = { ...updated[sIdx], show_required_value_column: val };
+                                setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
+                              }}
+                              className="h-4 w-7"
+                            />
+                            <span className="text-xs text-muted-foreground whitespace-nowrap">Req. value col</span>
+                          </label>
                           <Button
                             type="button" variant="ghost" size="icon" className="h-7 w-7"
                             onClick={() => {
@@ -1028,6 +1041,17 @@ export default function ProductTypesPage() {
                                   />
                                 </div>
                               ) : null}
+                              {row.observationType !== "grid" && (
+                                <div className="flex items-center gap-1.5">
+                                  <Label className="text-xs text-muted-foreground whitespace-nowrap">Required value</Label>
+                                  <Input
+                                    value={row.required_value || ""}
+                                    onChange={(e) => updateRow(sIdx, rIdx, { required_value: e.target.value })}
+                                    placeholder="Leave empty for manual entry"
+                                    className="h-6 text-xs w-48"
+                                  />
+                                </div>
+                              )}
                             </div>
                           </div>
                         ))}
