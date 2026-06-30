@@ -225,7 +225,7 @@ export const StepVerificationPanel = ({
           )}
 
           {/* Manual Override / Skip Buttons — show when step has a result */}
-          {currentStepResult?.status !== "pending" && currentStepResult?.status !== "analyzing" && test.status === "in_progress" && (
+          {currentStepResult?.status !== "pending" && currentStepResult?.status !== "analyzing" && (test.status === "in_progress" || test.status === "passed" || test.status === "failed") && (
             <div className="flex gap-2 flex-wrap">
               <Button
                 variant="outline"
@@ -245,26 +245,30 @@ export const StepVerificationPanel = ({
                 <ThumbsDown className="w-3.5 h-3.5 mr-1.5" />
                 Manual Reject
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-slate-600 border-slate-300 hover:bg-slate-50"
-                onClick={() => setShowSkipDialog(true)}
-              >
-                <SkipForward className="w-3.5 h-3.5 mr-1.5" />
-                Skip Step
-              </Button>
-              {(currentStepResult?.captured_image_base64 || currentStepResult?.captured_image_url) && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-blue-600 border-blue-300 hover:bg-blue-50"
-                  onClick={onReAnalyze}
-                  disabled={verifying}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
-                  Re-analyze
-                </Button>
+              {(test.status === "in_progress" || currentStepResult?.status === "warning") && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-slate-600 border-slate-300 hover:bg-slate-50"
+                    onClick={() => setShowSkipDialog(true)}
+                  >
+                    <SkipForward className="w-3.5 h-3.5 mr-1.5" />
+                    Skip Step
+                  </Button>
+                  {(currentStepResult?.captured_image_base64 || currentStepResult?.captured_image_url) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-blue-600 border-blue-300 hover:bg-blue-50"
+                      onClick={onReAnalyze}
+                      disabled={verifying}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
+                      Re-analyze
+                    </Button>
+                  )}
+                </>
               )}
             </div>
           )}
