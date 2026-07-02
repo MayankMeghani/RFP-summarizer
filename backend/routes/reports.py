@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import uuid
@@ -482,7 +483,7 @@ async def update_step_reference_image(step_id: str, data: ReferenceImageUpdate, 
     update_fields = {"reference_image_base64": data.reference_image_base64}
     # Upload to S3 (CDN-backed) and store the URL; base64 kept as fallback
     if data.reference_image_base64:
-        s3_url = upload_base64_to_s3(data.reference_image_base64, f"step-references/{step_id}.jpg")
+        s3_url = await asyncio.to_thread(upload_base64_to_s3, data.reference_image_base64, f"step-references/{step_id}.jpg")
         if s3_url:
             update_fields["reference_image_url"] = s3_url
 

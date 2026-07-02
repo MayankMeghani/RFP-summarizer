@@ -136,7 +136,7 @@ export default function ProductTypesPage() {
     has_sensor_config: false,
     has_power_config: false,
     default_sensor_options: [1, 2, 3],
-    default_power_options: ["24W DC", "230W AC"],
+    default_power_options: ["24V DC", "230V AC"],
     default_test_input_fields: [],
     default_phases: ["phase_1", "phase_2", "phase_3"],
     has_qc_report: false,
@@ -177,7 +177,7 @@ export default function ProductTypesPage() {
         has_power_config: !!(type.default_power_options && type.default_power_options.length > 0),
         has_qc_report: !!type.report_template,
         default_sensor_options: type.default_sensor_options || [1, 2, 3],
-        default_power_options: type.default_power_options || ["24W DC", "230W AC"],
+        default_power_options: type.default_power_options || ["24V DC", "230V AC"],
         default_test_input_fields: type.default_test_input_fields || [],
         default_phases: type.default_phases,
         report_template: normalizeTemplate(type.report_template),
@@ -196,7 +196,7 @@ export default function ProductTypesPage() {
         has_power_config: false,
         has_qc_report: false,
         default_sensor_options: [1, 2, 3],
-        default_power_options: ["24W DC", "230W AC"],
+        default_power_options: ["24V DC", "230V AC"],
         default_test_input_fields: [],
         default_phases: ["phase_1", "phase_2", "phase_3"],
         report_template: null,
@@ -486,7 +486,7 @@ export default function ProductTypesPage() {
                   </div>
                   <div className="flex gap-2">
                     <Input
-                      placeholder="e.g., 48W DC"
+                      placeholder="e.g., 48V DC"
                       value={newPower}
                       onChange={(e) => setNewPower(e.target.value)}
                       className="flex-1"

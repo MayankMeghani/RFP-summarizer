@@ -212,6 +212,14 @@ export const StepVerificationPanel = ({
                       </ul>
                     </div>
                   )}
+                  {currentStepResult.status === "warning" && (
+                    <div className="mt-3 pt-3 border-t border-amber-300 dark:border-amber-700 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
+                      <p className="text-xs text-amber-700 dark:text-amber-400">
+                        Ambiguous result — AI could not confidently pass or fail this step. Please review the image and use <strong>Manual Accept</strong> or <strong>Manual Reject</strong>.
+                      </p>
+                    </div>
+                  )}
                   {manualOverride && (
                     <div className="mt-3 pt-3 border-t">
                       <p className="text-xs text-muted-foreground">

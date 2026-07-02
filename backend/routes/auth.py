@@ -5,7 +5,7 @@ from typing import List
 from fastapi import APIRouter, HTTPException, Depends, Response
 
 from db import db
-from config import COOKIE_NAME, COOKIE_MAX_AGE, GEMINI_MODEL
+from config import COOKIE_NAME, COOKIE_MAX_AGE, COOKIE_SECURE, COOKIE_SAMESITE, GEMINI_MODEL
 from models import UserCreate, UserLogin, UserResponse, HelpChatRequest
 from services.auth import (
     hash_password, verify_password, create_token,
@@ -74,8 +74,8 @@ async def login(credentials: UserLogin, response: Response):
         key=COOKIE_NAME,
         value=token,
         httponly=True,
-        secure=True,
-        samesite="none",
+        secure=COOKIE_SECURE,
+        samesite=COOKIE_SAMESITE,
         max_age=COOKIE_MAX_AGE,
         path="/",
     )
@@ -104,7 +104,7 @@ async def get_me(user: dict = Depends(get_current_user)):
 
 @router.post("/auth/logout")
 async def logout(response: Response):
-    response.delete_cookie(key=COOKIE_NAME, path="/", samesite="none", secure=True)
+    response.delete_cookie(key=COOKIE_NAME, path="/", samesite=COOKIE_SAMESITE, secure=COOKIE_SECURE)
     return {"message": "Logged out"}
 
 

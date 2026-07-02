@@ -34,7 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
-const LOGO_URL = "https://axisindia.in/wp-content/uploads/2024/03/logo-scaled.webp";
+const LOGO_URL = "/axisindia-logo.webp";
 
 const adminNavItems = [
   { path: "/admin", label: "Dashboard", icon: LayoutDashboard },

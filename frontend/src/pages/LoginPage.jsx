@@ -8,7 +8,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Loader2, Lock, Mail } from "lucide-react";
 
-const LOGO_URL = "https://axisindia.in/wp-content/uploads/2024/03/logo-scaled.webp";
+const LOGO_URL = "/axisindia-logo.webp";
 
 export default function LoginPage() {
   const navigate = useNavigate();

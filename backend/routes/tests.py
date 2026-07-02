@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 import re
 import logging
@@ -225,7 +226,8 @@ async def verify_step(
             break
 
     # Upload captured image to S3 (keep base64 as fallback)
-    s3_url = upload_base64_to_s3(
+    s3_url = await asyncio.to_thread(
+        upload_base64_to_s3,
         step_result.captured_image_base64,
         f"captures/{test_id}/{step_result.step_id}.jpg"
     )
@@ -279,10 +281,14 @@ def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
 
 
 async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
-    """Background task: run Gemini AI analysis with auto-retry on failure."""
+    """Background task: run Gemini AI analysis with auto-retry on transient failures."""
     import time as _time
 
-    max_attempts = 2
+    RETRY_DELAYS = [2, 5]  # seconds between attempts; len+1 = max attempts
+    max_attempts = len(RETRY_DELAYS) + 1
+    status = "warning"
+    ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
+
     for attempt in range(1, max_attempts + 1):
         ai_start = _time.time()
         try:
@@ -334,33 +340,35 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
                 image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
             )
             ai_elapsed = _time.time() - ai_start
-
             status = ai_result.get("status", "warning")
-            if status == "error":
-                # Quota errors: don't retry
-                if ai_result.get("error_type") == "quota_exceeded":
-                    logger.warning(f"[VERIFY][BG] Quota exceeded for '{step.get('name')}', not retrying")
-                    break
-                if attempt < max_attempts:
-                    logger.warning(f"[VERIFY][BG] Attempt {attempt} failed for '{step.get('name')}', retrying...")
-                    import asyncio
-                    await asyncio.sleep(2)
-                    continue
+            error_type = ai_result.get("error_type")
+
+            # Quota exhausted — retrying won't help, give up immediately
+            if error_type == "quota_exceeded":
+                logger.warning(f"[VERIFY][BG] Quota exceeded for '{step.get('name')}', not retrying")
                 break
+
+            # Transient AI failure — retry if attempts remain
+            if error_type == "ai_failed" and attempt < max_attempts:
+                delay = RETRY_DELAYS[attempt - 1]
+                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} failed for '{step.get('name')}', retrying in {delay}s...")
+                await asyncio.sleep(delay)
+                continue
 
             logger.info(f"[VERIFY][BG] Step '{step.get('name')}' for test {test_id[:8]} | attempt={attempt} | ai={ai_elapsed:.1f}s | result={status}")
             if ai_elapsed > 20:
                 logger.warning(f"[VERIFY][BG][SLOW] AI took {ai_elapsed:.1f}s for step '{step.get('name')}'")
             break
+
         except Exception as e:
             ai_elapsed = _time.time() - ai_start
+            err_str = str(e)
             if attempt < max_attempts:
-                logger.warning(f"[VERIFY][BG] Attempt {attempt} error for '{step.get('name')}': {e}, retrying...")
-                import asyncio
-                await asyncio.sleep(2)
+                delay = RETRY_DELAYS[attempt - 1]
+                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} exception for '{step.get('name')}': {e}, retrying in {delay}s...")
+                await asyncio.sleep(delay)
                 continue
             logger.error(f"[VERIFY][BG] AI analysis failed for step '{step.get('name')}' after {max_attempts} attempts: {e}")
-            err_str = str(e)
             if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
                 status = "warning"
                 ai_result = {"status": "warning", "error_type": "quota_exceeded", "summary": "AI quota exceeded. Please wait a moment and retry.", "confidence": 0}
@@ -447,7 +455,7 @@ async def correct_ocr_result(test_id: str, req: OCRCorrection, user: dict = Depe
     captured_b64 = sr.get("captured_image_base64")
     s3_url = None
     if captured_b64:
-        s3_url = upload_base64_to_s3(captured_b64, f"ocr-training/{req.step_id}/{training_id}.jpg")
+        s3_url = await asyncio.to_thread(upload_base64_to_s3, captured_b64, f"ocr-training/{req.step_id}/{training_id}.jpg")
     training_doc = {
         "id": training_id,
         "test_id": test_id,
@@ -498,7 +506,7 @@ async def migrate_images_to_s3(user: dict = Depends(require_admin)):
     async for ref in db.step_reference_images.find(
         {"image_base64": {"$ne": None}, "image_url": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "step_id": 1, "image_base64": 1}
     ):
-        url = upload_base64_to_s3(ref["image_base64"], f"references/{ref.get('step_id')}/{ref['id']}.jpg")
+        url = await asyncio.to_thread(upload_base64_to_s3, ref["image_base64"], f"references/{ref.get('step_id')}/{ref['id']}.jpg")
         if url:
             await db.step_reference_images.update_one({"id": ref["id"]}, {"$set": {"image_url": url}})
             report["reference_images"] += 1
@@ -509,7 +517,7 @@ async def migrate_images_to_s3(user: dict = Depends(require_admin)):
     async for step in db.verification_steps.find(
         {"reference_image_base64": {"$ne": None}, "reference_image_url": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "reference_image_base64": 1}
     ):
-        url = upload_base64_to_s3(step["reference_image_base64"], f"step-references/{step['id']}.jpg")
+        url = await asyncio.to_thread(upload_base64_to_s3, step["reference_image_base64"], f"step-references/{step['id']}.jpg")
         if url:
             await db.verification_steps.update_one({"id": step["id"]}, {"$set": {"reference_image_url": url}})
             report["step_inline"] += 1
@@ -524,7 +532,7 @@ async def migrate_images_to_s3(user: dict = Depends(require_admin)):
             b64 = sr.get("captured_image_base64")
             if not b64 or sr.get("captured_image_url"):
                 continue
-            url = upload_base64_to_s3(b64, f"captured/{sess['id']}/{sr.get('step_id')}.jpg")
+            url = await asyncio.to_thread(upload_base64_to_s3, b64, f"captured/{sess['id']}/{sr.get('step_id')}.jpg")
             if url:
                 await db.test_sessions.update_one(
                     {"id": sess["id"], "step_results.step_id": sr.get("step_id")},
@@ -538,7 +546,7 @@ async def migrate_images_to_s3(user: dict = Depends(require_admin)):
     async for td in db.ocr_training_data.find(
         {"image_base64": {"$ne": None}, "image_url": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "step_id": 1, "image_base64": 1}
     ):
-        url = upload_base64_to_s3(td["image_base64"], f"ocr-training/{td.get('step_id')}/{td['id']}.jpg")
+        url = await asyncio.to_thread(upload_base64_to_s3, td["image_base64"], f"ocr-training/{td.get('step_id')}/{td['id']}.jpg")
         if url:
             await db.ocr_training_data.update_one({"id": td["id"]}, {"$set": {"image_url": url}})
             report["ocr_training"] += 1

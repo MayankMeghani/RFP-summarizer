@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 import re
 import logging
@@ -459,7 +460,7 @@ async def add_reference_image(
     ref_id = str(uuid.uuid4())
 
     # Upload to S3 for CDN-backed serving
-    s3_url = upload_to_s3(image_content, f"references/{step_id}/{ref_id}.jpg")
+    s3_url = await asyncio.to_thread(upload_to_s3, image_content, f"references/{step_id}/{ref_id}.jpg")
 
     ref_image = {
         "id": ref_id,
@@ -595,7 +596,7 @@ async def bulk_upload_finetune_images(
         image_base64 = base64.b64encode(image_content).decode()
         ref_id = str(uuid.uuid4())
 
-        s3_url = upload_to_s3(image_content, f"references/{step_id}/{ref_id}.jpg")
+        s3_url = await asyncio.to_thread(upload_to_s3, image_content, f"references/{step_id}/{ref_id}.jpg")
         ref_image = {
             "id": ref_id,
             "step_id": step_id,

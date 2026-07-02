@@ -17,6 +17,10 @@ JWT_EXPIRATION_HOURS = 24
 COOKIE_NAME = "access_token"
 COOKIE_MAX_AGE = JWT_EXPIRATION_HOURS * 3600
 
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
+COOKIE_SECURE = FRONTEND_URL.startswith('https://')
+COOKIE_SAMESITE = "none" if COOKIE_SECURE else "lax"
+
 # Gemini
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-flash-latest')
 
