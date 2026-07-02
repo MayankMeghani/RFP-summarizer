@@ -11,6 +11,7 @@ from models import (
     CompressionSettings,
 )
 from services.auth import get_current_user, require_admin, log_operation
+from services.ocr_validation import process_rules as ocr_process_rules
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -27,13 +28,21 @@ async def enrich_step_with_phase(step: dict) -> dict:
     return step
 
 
+def _enrich_ocr_validation(step_dict: dict) -> dict:
+    """Derive anchor/shape for OCR rules at config time."""
+    ocr = step_dict.get("ocr_validation")
+    if ocr and ocr.get("enabled") and ocr.get("rules"):
+        step_dict["ocr_validation"]["rules"] = ocr_process_rules(ocr["rules"])
+    return step_dict
+
+
 @router.post("/steps", response_model=VerificationStepResponse)
 async def create_step(step: VerificationStepCreate, user: dict = Depends(require_admin)):
-    step_doc = {
+    step_doc = _enrich_ocr_validation({
         "id": str(uuid.uuid4()),
         **step.model_dump(),
         "created_at": datetime.now(timezone.utc).isoformat()
-    }
+    })
     await db.verification_steps.insert_one(step_doc)
     step_doc = await enrich_step_with_phase(step_doc)
     return VerificationStepResponse(**step_doc)
@@ -65,7 +74,8 @@ async def update_step(step_id: str, step: VerificationStepCreate, user: dict = D
     if not existing:
         raise HTTPException(status_code=404, detail="Step not found")
 
-    await db.verification_steps.update_one({"id": step_id}, {"$set": step.model_dump()})
+    enriched = _enrich_ocr_validation(step.model_dump())
+    await db.verification_steps.update_one({"id": step_id}, {"$set": enriched})
     updated = await db.verification_steps.find_one({"id": step_id}, {"_id": 0})
     updated = await enrich_step_with_phase(updated)
     return VerificationStepResponse(**updated)

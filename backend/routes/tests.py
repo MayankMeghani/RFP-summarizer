@@ -15,6 +15,7 @@ from models import (
 from services.auth import get_current_user, require_admin, log_operation
 from services.ai import analyze_image_with_ai
 from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
+from services.ocr_validation import validate_rules as ocr_validate_rules
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -303,6 +304,70 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
     max_attempts = len(RETRY_DELAYS) + 1
     status = "warning"
     ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
+    ocr_val_result = None
+
+    # ── OCR validation (runs before AI for OCR-configured steps) ──────────────
+    ocr_config = step.get("ocr_validation") or {}
+    if ocr_config.get("enabled") and ocr_config.get("rules"):
+        try:
+            ocr_val_result = await ocr_validate_rules(ocr_config["rules"], image_base64)
+            ocr_passed = ocr_val_result.get("passed")  # True / False / None
+
+            if ocr_passed is not None:
+                # Definitive OCR result — build summary and skip AI
+                rule_lines = []
+                for r in ocr_val_result.get("results", []):
+                    if r["passed"] is True:
+                        rule_lines.append(f"{r['label']}: \"{r['found']}\" ✓")
+                    elif r["passed"] is False:
+                        rule_lines.append(f"{r['label']}: \"{r['found']}\" ✗ ({r['reason']})")
+                    else:
+                        rule_lines.append(f"{r['label']}: inconclusive")
+
+                summary = ("OCR validation passed. " if ocr_passed else "OCR validation failed. ") + \
+                          "  ".join(rule_lines)
+                status = "pass" if ocr_passed else "fail"
+                ai_result = {
+                    "status": status,
+                    "summary": summary,
+                    "confidence": 95,
+                    "source": "ocr_validation",
+                    "ocr_results": ocr_val_result.get("results", []),
+                }
+                logger.info("[VERIFY][OCR] Step '%s' → %s (%d rules, %d inconclusive)",
+                            step.get("name"), status,
+                            len(ocr_val_result.get("results", [])),
+                            ocr_val_result.get("inconclusive_count", 0))
+
+                # Write result immediately and return — no need for AI
+                ocr_text = _extract_ocr_text(step, ai_result)
+                verified_at = datetime.now(timezone.utc).isoformat()
+                await db.test_sessions.update_one(
+                    {"id": test_id, "step_results.step_id": step_id},
+                    {"$set": {
+                        "step_results.$.status": status,
+                        "step_results.$.ai_analysis": ai_result,
+                        "step_results.$.ocr_text": ocr_text,
+                        "step_results.$.ocr_validation_result": ocr_val_result,
+                        "step_results.$.verified_at": verified_at,
+                    }}
+                )
+                session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
+                if session:
+                    current_step, final_status, completed_at = _calculate_session_progress(session, step.get("step_number", 1))
+                    await db.test_sessions.update_one(
+                        {"id": test_id},
+                        {"$set": {"current_step": current_step, "status": final_status, "completed_at": completed_at}}
+                    )
+                return
+
+            else:
+                # All rules inconclusive — log and fall through to AI
+                logger.info("[VERIFY][OCR] Step '%s' fully inconclusive (%d rules), falling back to AI",
+                            step.get("name"), len(ocr_config["rules"]))
+
+        except Exception as e:
+            logger.warning("[VERIFY][OCR] OCR validation error for '%s': %s — falling back to AI", step.get("name"), e)
 
     for attempt in range(1, max_attempts + 1):
         ai_start = _time.time()
@@ -403,14 +468,17 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
 
     # Atomic update of just this step's fields to avoid race conditions
     verified_at = datetime.now(timezone.utc).isoformat()
+    ai_update = {
+        "step_results.$.status": status,
+        "step_results.$.ai_analysis": ai_result,
+        "step_results.$.ocr_text": ocr_text,
+        "step_results.$.verified_at": verified_at,
+    }
+    if ocr_val_result:
+        ai_update["step_results.$.ocr_validation_result"] = ocr_val_result
     await db.test_sessions.update_one(
         {"id": test_id, "step_results.step_id": step_id},
-        {"$set": {
-            "step_results.$.status": status,
-            "step_results.$.ai_analysis": ai_result,
-            "step_results.$.ocr_text": ocr_text,
-            "step_results.$.verified_at": verified_at
-        }}
+        {"$set": ai_update}
     )
 
     # Re-fetch to calculate session progress

@@ -28,6 +28,8 @@ import {
   RefreshCw,
   WifiOff,
   Gauge,
+  ScanText,
+  ChevronDown,
 } from "lucide-react";
 
 const STEP_STATUS_BORDER = {
@@ -46,6 +48,57 @@ const getStatusIcon = (status) => {
     case "skipped": return <SkipForward className="w-4 h-4 text-slate-500" />;
     default: return <Clock className="w-4 h-4 text-slate-400" />;
   }
+};
+
+const OcrResultsBreakdown = ({ results }) => {
+  const [open, setOpen] = useState(false);
+  const passed  = results.filter(r => r.passed === true).length;
+  const failed  = results.filter(r => r.passed === false).length;
+  const unclear = results.filter(r => r.passed === null).length;
+
+  return (
+    <div className="mt-3 pt-3 border-t border-current/10">
+      <button
+        type="button"
+        className="flex items-center gap-1.5 text-xs font-medium w-full text-left hover:opacity-80 transition-opacity"
+        onClick={() => setOpen(o => !o)}
+      >
+        <ScanText className="w-3.5 h-3.5 shrink-0" />
+        OCR Validation — {passed} passed · {failed} failed{unclear > 0 ? ` · ${unclear} inconclusive` : ""}
+        <ChevronDown className={`w-3.5 h-3.5 ml-auto transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="mt-2 space-y-1.5">
+          {results.map((r, i) => (
+            <div key={i} className={`flex items-start gap-2 rounded px-2 py-1.5 text-xs ${
+              r.passed === true  ? "bg-emerald-50 dark:bg-emerald-950/30" :
+              r.passed === false ? "bg-red-50 dark:bg-red-950/30" :
+                                   "bg-muted/40"
+            }`}>
+              <span className="shrink-0 mt-0.5">
+                {r.passed === true  ? "✓" : r.passed === false ? "✗" : "?"}
+              </span>
+              <div className="flex-1 min-w-0">
+                <span className="font-medium">{r.label}</span>
+                {r.found != null && (
+                  <span className="ml-1.5 font-mono text-muted-foreground">"{r.found}"</span>
+                )}
+                {r.passed === false && r.reason && (
+                  <p className="text-muted-foreground mt-0.5 opacity-80">{r.reason}</p>
+                )}
+                {r.passed === null && (
+                  <p className="text-muted-foreground mt-0.5 opacity-80">
+                    {r.reason || "Could not locate field — AI decided"}
+                  </p>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 };
 
 export const StepVerificationPanel = ({
@@ -212,6 +265,13 @@ export const StepVerificationPanel = ({
                       </ul>
                     </div>
                   )}
+
+                  {/* OCR validation breakdown — shown when result came from PaddleOCR */}
+                  {currentStepResult.ai_analysis?.source === "ocr_validation" &&
+                    currentStepResult.ai_analysis?.ocr_results?.length > 0 && (
+                    <OcrResultsBreakdown results={currentStepResult.ai_analysis.ocr_results} />
+                  )}
+
                   {currentStepResult.status === "warning" && (
                     <div className="mt-3 pt-3 border-t border-amber-300 dark:border-amber-700 flex items-start gap-2">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />

@@ -33,14 +33,14 @@ export default function VerificationFlow() {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
-  const pollIntervalRef = useRef(null);
-  const pollTimeoutRef = useRef(null);
+  const pollIntervalsRef = useRef(new Map());   // stepId → intervalId
+  const pollTimeoutsRef  = useRef(new Map());   // stepId → timeoutId
   const canvasRef = useRef(null);
 
   const [test, setTest] = useState(null);
   const [steps, setSteps] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [verifying, setVerifying] = useState(false);
+  const [analyzingSteps, setAnalyzingSteps] = useState(new Set());
   const [selectedImage, setSelectedImage] = useState(null);
   const [notes, setNotes] = useState("");
   const [activeStep, setActiveStep] = useState(0);
@@ -51,6 +51,23 @@ export default function VerificationFlow() {
   const [showCropper, setShowCropper] = useState(false);
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
+
+  const startAnalyzing = (stepId) =>
+    setAnalyzingSteps(prev => new Set([...prev, stepId]));
+
+  const stopAnalyzing = (stepId) =>
+    setAnalyzingSteps(prev => { const n = new Set(prev); n.delete(stepId); return n; });
+
+  const clearPoll = (stepId) => {
+    if (pollIntervalsRef.current.has(stepId)) {
+      clearInterval(pollIntervalsRef.current.get(stepId));
+      pollIntervalsRef.current.delete(stepId);
+    }
+    if (pollTimeoutsRef.current.has(stepId)) {
+      clearTimeout(pollTimeoutsRef.current.get(stepId));
+      pollTimeoutsRef.current.delete(stepId);
+    }
+  };
 
   useEffect(() => {
     const loadTestData = async () => {
@@ -85,8 +102,8 @@ export default function VerificationFlow() {
 
   useEffect(() => {
     return () => {
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
+      pollIntervalsRef.current.forEach(id => clearInterval(id));
+      pollTimeoutsRef.current.forEach(id => clearTimeout(id));
     };
   }, []);
 
@@ -172,12 +189,12 @@ export default function VerificationFlow() {
     const currentStepResult = test.step_results[activeStep];
     if (!currentStepResult) return;
 
-    setVerifying(true);
+    const stepId = currentStepResult.step_id;
+    startAnalyzing(stepId);
     try {
-      // Submit image — returns immediately with "analyzing" status
       const response = await axios.post(
         `${API}/tests/${testId}/verify-step`,
-        { step_id: currentStepResult.step_id, captured_image_base64: selectedImage, notes: notes },
+        { step_id: stepId, captured_image_base64: selectedImage, notes: notes },
         { headers }
       );
 
@@ -185,9 +202,7 @@ export default function VerificationFlow() {
       setSelectedImage(null);
       setNotes("");
       setImageQuality(null);
-      setVerifying(false);
 
-      // Auto-advance to next step so engineer can work in parallel
       if (activeStep < response.data.step_results.length - 1) {
         setActiveStep(activeStep + 1);
         toast.success("Image submitted! AI analyzing in background — you can start the next step now.", { duration: 4000 });
@@ -195,61 +210,47 @@ export default function VerificationFlow() {
         toast.info("Image submitted — AI analyzing last step...");
       }
 
-      // Poll for AI result in background (non-blocking)
-      const stepId = currentStepResult.step_id;
       let errorCount = 0;
+      clearPoll(stepId);
 
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
-
-      pollIntervalRef.current = setInterval(async () => {
+      pollIntervalsRef.current.set(stepId, setInterval(async () => {
         try {
-          const pollRes = await axios.get(
-            `${API}/tests/${testId}/step-status/${stepId}`,
-            { headers }
-          );
+          const pollRes = await axios.get(`${API}/tests/${testId}/step-status/${stepId}`, { headers });
           errorCount = 0;
           if (pollRes.data.status !== "analyzing") {
-            clearInterval(pollIntervalRef.current);
-            clearTimeout(pollTimeoutRef.current);
-            pollIntervalRef.current = null;
-            pollTimeoutRef.current = null;
+            clearPoll(stepId);
+            stopAnalyzing(stepId);
             const updatedTest = pollRes.data.test;
             if (updatedTest) setTest(prev => mergeTestImages(updatedTest, prev));
-            // Show result as a toast — don't block or jump steps
             const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
-            if (pollRes.data.status === "pass") { toast.success(`${stepName}: Passed`, { duration: 3000 }); }
-            else if (pollRes.data.status === "fail") { toast.error(`${stepName}: Failed — check results`, { duration: 5000 }); }
-            else if (pollRes.data.ai_analysis?.error_type) { toast.error(`${stepName}: AI error — see details below`, { duration: 6000 }); }
-            else { toast.info(`${stepName}: Warning — review needed`, { duration: 4000 }); }
+            if (pollRes.data.status === "pass") toast.success(`${stepName}: Passed`, { duration: 3000 });
+            else if (pollRes.data.status === "fail") toast.error(`${stepName}: Failed — check results`, { duration: 5000 });
+            else if (pollRes.data.ai_analysis?.error_type) toast.error(`${stepName}: AI error — see details below`, { duration: 6000 });
+            else toast.info(`${stepName}: Warning — review needed`, { duration: 4000 });
             if (updatedTest && updatedTest.status !== "in_progress") {
-              if (updatedTest.status === "passed") { toast.success("Test passed!"); }
-              else { toast.error("Test failed — review results"); }
+              if (updatedTest.status === "passed") toast.success("Test passed!");
+              else toast.error("Test failed — review results");
             }
           }
         } catch {
           errorCount++;
           if (errorCount >= 5) {
-            clearInterval(pollIntervalRef.current);
-            clearTimeout(pollTimeoutRef.current);
-            pollIntervalRef.current = null;
-            pollTimeoutRef.current = null;
+            clearPoll(stepId);
+            stopAnalyzing(stepId);
             toast.error("Lost connection while waiting for AI analysis");
           }
         }
-      }, 2000);
+      }, 2000));
 
-      // Safety timeout — stop polling after 2 minutes
-      pollTimeoutRef.current = setTimeout(() => {
-        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-        pollTimeoutRef.current = null;
+      pollTimeoutsRef.current.set(stepId, setTimeout(() => {
+        clearPoll(stepId);
+        stopAnalyzing(stepId);
         toast.warning("AI analysis is taking longer than expected. Check back shortly.");
-      }, 120000);
+      }, 120000));
 
     } catch (error) {
       toast.error("Failed to submit image");
-      setVerifying(false);
+      stopAnalyzing(stepId);
     }
   };
 
@@ -290,34 +291,29 @@ export default function VerificationFlow() {
     const currentStepResult = test.step_results[activeStep];
     if (!currentStepResult) return;
 
-    setVerifying(true);
+    const stepId = currentStepResult.step_id;
+    startAnalyzing(stepId);
     try {
       const response = await axios.post(
         `${API}/tests/${testId}/re-analyze`,
-        { step_id: currentStepResult.step_id },
+        { step_id: stepId },
         { headers }
       );
       setTest(prev => mergeTestImages(response.data, prev));
       toast.info("Re-analyzing with updated AI settings...");
 
-      // Poll for result
-      const stepId = currentStepResult.step_id;
       let errorCount = 0;
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
+      clearPoll(stepId);
 
-      pollIntervalRef.current = setInterval(async () => {
+      pollIntervalsRef.current.set(stepId, setInterval(async () => {
         try {
           const pollRes = await axios.get(`${API}/tests/${testId}/step-status/${stepId}`, { headers });
           errorCount = 0;
           if (pollRes.data.status !== "analyzing") {
-            clearInterval(pollIntervalRef.current);
-            clearTimeout(pollTimeoutRef.current);
-            pollIntervalRef.current = null;
-            pollTimeoutRef.current = null;
+            clearPoll(stepId);
+            stopAnalyzing(stepId);
             const updatedTest = pollRes.data.test;
             if (updatedTest) setTest(prev => mergeTestImages(updatedTest, prev));
-            setVerifying(false);
             const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
             if (pollRes.data.status === "pass") toast.success(`${stepName}: Passed (re-analysis)`);
             else if (pollRes.data.status === "fail") toast.error(`${stepName}: Failed (re-analysis)`);
@@ -327,23 +323,22 @@ export default function VerificationFlow() {
         } catch {
           errorCount++;
           if (errorCount >= 5) {
-            clearInterval(pollIntervalRef.current);
-            pollIntervalRef.current = null;
-            setVerifying(false);
+            clearPoll(stepId);
+            stopAnalyzing(stepId);
             toast.error("Lost connection during re-analysis");
           }
         }
-      }, 2000);
+      }, 2000));
 
-      pollTimeoutRef.current = setTimeout(() => {
-        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-        setVerifying(false);
+      pollTimeoutsRef.current.set(stepId, setTimeout(() => {
+        clearPoll(stepId);
+        stopAnalyzing(stepId);
         toast.warning("Re-analysis taking longer than expected");
-      }, 120000);
+      }, 120000));
+
     } catch (error) {
       toast.error(error.response?.data?.detail || "Failed to re-analyze");
-      setVerifying(false);
+      stopAnalyzing(stepId);
     }
   };
 
@@ -490,7 +485,7 @@ export default function VerificationFlow() {
           imageQuality={imageQuality}
           notes={notes}
           setNotes={setNotes}
-          verifying={verifying}
+          verifying={analyzingSteps.has(test?.step_results?.[activeStep]?.step_id)}
           cameraActive={cameraActive}
           cameraError={cameraError}
           videoRef={videoRef}
