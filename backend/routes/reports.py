@@ -975,7 +975,7 @@ async def _extract_details_for_qc_report(test_id: str):
                                 {"text": prompt},
                                 {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}}
                             ]
-                            response = genai_client.models.generate_content(
+                            response = await genai_client.aio.models.generate_content(
                                 model=GEMINI_MODEL,
                                 contents=[{"parts": content_parts}]
                             )
@@ -1011,7 +1011,7 @@ async def _extract_details_for_qc_report(test_id: str):
                     continue
                 try:
                     content_parts = [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": image_b64}}]
-                    response = genai_client.models.generate_content(model=GEMINI_MODEL, contents=[{"parts": content_parts}])
+                    response = await genai_client.aio.models.generate_content(model=GEMINI_MODEL, contents=[{"parts": content_parts}])
                     raw = response.text.strip()
                     if "```json" in raw: raw = raw.split("```json")[1].split("```")[0]
                     elif "```" in raw: raw = raw.split("```")[1].split("```")[0]

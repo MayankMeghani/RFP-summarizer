@@ -1,3 +1,4 @@
+import asyncio
 import os
 import base64
 import logging
@@ -333,10 +334,12 @@ async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_val
             return {"status": "error", "message": "Invalid Gemini API key", "confidence": 0}
 
         prompt, _, _, _ = _build_analysis_prompt(step_info, expected_values, reference_images, product_type_name)
-        images = _prepare_images(image_base64, reference_images)
         num_refs = len(reference_images) if reference_images else 0
         img_size_kb = len(image_base64) * 3 / 4 / 1024 if image_base64 else 0
         logger.info(f"[AI] Starting analysis for step '{step_name}' | model={GEMINI_MODEL} | image={img_size_kb:.0f}KB | refs={num_refs}")
+
+        # Image processing is CPU-bound — run in thread pool so event loop stays free
+        images = await asyncio.to_thread(_prepare_images, image_base64, reference_images)
 
         content_parts = [{"text": prompt}]
         for img in images:
@@ -353,7 +356,8 @@ async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_val
         api_start = _time.time()
         from google import genai as google_genai
         client = google_genai.Client(api_key=api_key)
-        response = client.models.generate_content(
+        # Use async client so the 15-30s Gemini call doesn't block the event loop
+        response = await client.aio.models.generate_content(
             model=GEMINI_MODEL,
             contents=[{"parts": content_parts}]
         )
@@ -423,7 +427,7 @@ async def chat_with_ai(message: str, history: list = None) -> str:
 
     from google import genai as google_genai
     client = google_genai.Client(api_key=api_key)
-    response = client.models.generate_content(
+    response = await client.aio.models.generate_content(
         model=GEMINI_MODEL,
         contents=[{"parts": [{"text": full_prompt}]}]
     )
