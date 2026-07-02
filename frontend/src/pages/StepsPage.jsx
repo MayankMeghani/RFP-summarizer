@@ -122,6 +122,7 @@ export default function StepsPage() {
         report_mapping: step.report_mapping || null,
         qc_mappings: step.qc_mappings || (step.qc_mapping ? [step.qc_mapping] : []),
         conditional_expected_values: step.conditional_expected_values || [],
+        ocr_validation: step.ocr_validation || null,
       });
     } else {
       setEditingStep(null);
@@ -334,6 +335,7 @@ export default function StepsPage() {
         onImageUpload={handleImageUpload}
         onPhaseChange={handlePhaseChange}
         onSubmit={handleSubmit}
+        token={token}
         productInputFields={products.find(p => p.id === selectedProduct)?.test_input_fields || []}
         reportTemplate={(() => {
           const prod = products.find(p => p.id === selectedProduct);

@@ -10,6 +10,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X, GitBranch } from "lucide-react";
+import { OcrValidationConfig } from "./OcrValidationConfig";
 
 const normalizeTemplateForSteps = (template) => {
   if (!template) return null;
@@ -42,6 +43,7 @@ export const StepFormDialog = ({
   onSubmit,
   productInputFields = [],
   reportTemplate = null,
+  token = null,
 }) => {
   const [newExpKey, setNewExpKey] = useState("");
   const [newExpVal, setNewExpVal] = useState("");
@@ -411,6 +413,14 @@ export const StepFormDialog = ({
                 </Button>
               )}
             </div>
+
+            {/* OCR Validation Config — uses the reference image uploaded above */}
+            <OcrValidationConfig
+              value={formData.ocr_validation}
+              onChange={(v) => setFormData({ ...formData, ocr_validation: v })}
+              token={token}
+              referenceImageBase64={formData.reference_image_base64}
+            />
           </div>
         </ScrollArea>
 
