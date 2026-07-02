@@ -393,16 +393,11 @@ def create_deployment_diagram():
 
 def get_logo():
     try:
-        response = requests.get("https://axisindia.in/wp-content/uploads/2024/03/logo-scaled.webp", timeout=10)
-        if response.status_code == 200:
-            from PIL import Image as PILImage
-            img = PILImage.open(BytesIO(response.content))
-            png_buffer = BytesIO()
-            img.save(png_buffer, format='PNG')
-            png_buffer.seek(0)
-            return png_buffer
+        from pathlib import Path
+        logo_path = Path(__file__).parent / "static" / "Axis_Logo.png"
+        return BytesIO(logo_path.read_bytes())
     except Exception as e:
-        print(f"Failed to fetch logo: {e}")
+        print(f"Failed to load logo: {e}")
     return None
 
 def _get_doc_styles():

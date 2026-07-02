@@ -19,6 +19,21 @@ from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
+def _slim_session(session: dict, keep_step_id: str = None) -> dict:
+    """Strip captured_image_base64 from step results to keep API responses small.
+    Pass keep_step_id to preserve base64 for one specific step (e.g. the one just submitted)."""
+    if not session:
+        return session
+    slim = {**session}
+    slim["step_results"] = [
+        sr if sr.get("step_id") == keep_step_id
+        else {k: v for k, v in sr.items() if k != "captured_image_base64"}
+        for sr in session.get("step_results", [])
+    ]
+    return slim
+
+
 # ==================== TEST SESSION ENDPOINTS ====================
 
 @router.post("/tests", response_model=dict)
@@ -263,7 +278,7 @@ async def verify_step(
     )
     
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
-    return updated
+    return _slim_session(updated, keep_step_id=step_result.step_id)
 
 def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
     """For OCR steps, build a human-readable string of the text the AI read from the label,
@@ -422,7 +437,7 @@ async def get_step_status(test_id: str, step_id: str, user: dict = Depends(get_c
         raise HTTPException(status_code=404, detail="Test session not found")
     for sr in session["step_results"]:
         if sr["step_id"] == step_id:
-            return {"status": sr["status"], "ai_analysis": sr.get("ai_analysis"), "ocr_text": sr.get("ocr_text"), "ocr_corrected": sr.get("ocr_corrected"), "test": session}
+            return {"status": sr["status"], "ai_analysis": sr.get("ai_analysis"), "ocr_text": sr.get("ocr_text"), "ocr_corrected": sr.get("ocr_corrected"), "test": _slim_session(session)}
     raise HTTPException(status_code=404, detail="Step result not found")
 
 
@@ -685,7 +700,7 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
     )
 
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
-    return updated
+    return _slim_session(updated)
 
 @router.post("/tests/{test_id}/manual-override")
 async def manual_override_step(test_id: str, override: ManualOverride, user: dict = Depends(get_current_user)):
@@ -723,7 +738,7 @@ async def manual_override_step(test_id: str, override: ManualOverride, user: dic
     )
 
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
-    return updated
+    return _slim_session(updated)
 
 @router.post("/tests/{test_id}/skip-step")
 async def skip_step(test_id: str, skip: StepSkip, user: dict = Depends(get_current_user)):
@@ -757,4 +772,4 @@ async def skip_step(test_id: str, skip: StepSkip, user: dict = Depends(get_curre
     )
 
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
-    return updated
+    return _slim_session(updated)

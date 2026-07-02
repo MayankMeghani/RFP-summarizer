@@ -1,11 +1,12 @@
 import hashlib
 import logging
 from io import BytesIO
+from pathlib import Path
 from pytz import timezone as pytz_timezone
 
 logger = logging.getLogger(__name__)
 
-AXISINDIA_LOGO_URL = "https://axisindia.in/wp-content/uploads/2024/03/logo-scaled.webp"
+_LOGO_PATH = Path(__file__).parent.parent / "static" / "Axis_Logo.png"
 _logo_cache = None
 
 
@@ -64,21 +65,13 @@ def format_date_ist(iso_string):
 
 
 def get_logo_image():
-    """Fetch and cache the AxisIndia logo for PDF reports."""
+    """Load and cache the AxisIndia logo for PDF reports."""
     global _logo_cache
     if _logo_cache is not None:
         return _logo_cache
     try:
-        import requests
-        from PIL import Image as PILImage
-        response = requests.get(AXISINDIA_LOGO_URL, timeout=10)
-        if response.status_code == 200:
-            img = PILImage.open(BytesIO(response.content))
-            png_buffer = BytesIO()
-            img.save(png_buffer, format='PNG')
-            png_buffer.seek(0)
-            _logo_cache = png_buffer.getvalue()
-            return _logo_cache
+        _logo_cache = _LOGO_PATH.read_bytes()
+        return _logo_cache
     except Exception as e:
-        logger.warning(f"Failed to fetch logo: {e}")
+        logger.warning(f"Failed to load logo from {_LOGO_PATH}: {e}")
     return None

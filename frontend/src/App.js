@@ -144,19 +144,6 @@ const ROLES_SUPERADMIN = ["superadmin"];
 const ROLES_ALL = ["admin", "superadmin", "quality_engineer", "tester"];
 
 function App() {
-  useEffect(() => {
-    const seedData = async () => {
-      try {
-        await axios.post(`${API}/seed`);
-      } catch (err) {
-        if (err?.response?.status !== 409) {
-          console.error("Seed request failed:", err?.message);
-        }
-      }
-    };
-    seedData();
-  }, []);
-
   return (
     <AuthProvider>
       <BrowserRouter>

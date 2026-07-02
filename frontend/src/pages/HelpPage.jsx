@@ -38,7 +38,7 @@ import {
 import { API } from "../App";
 import axios from "axios";
 
-const LOGO_URL = "https://axisindia.in/wp-content/uploads/2024/03/logo-scaled.webp";
+const LOGO_URL = "/axisindia-logo.webp";
 
 // System workflow steps
 const WORKFLOW_STEPS = [

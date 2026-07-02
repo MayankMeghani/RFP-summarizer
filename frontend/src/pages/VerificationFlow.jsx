@@ -13,6 +13,19 @@ import { VerificationHeader } from "../components/verification/VerificationHeade
 import { StepsList } from "../components/verification/StepsList";
 import { StepVerificationPanel } from "../components/verification/StepVerificationPanel";
 
+// Merge incoming session data with existing state, preserving captured_image_base64
+// that the backend strips from responses to keep payloads small.
+const mergeTestImages = (newData, prevTest) => {
+  if (!newData?.step_results || !prevTest?.step_results) return newData;
+  return {
+    ...newData,
+    step_results: newData.step_results.map(sr => {
+      const prev = prevTest.step_results.find(e => e.step_id === sr.step_id);
+      return { ...sr, captured_image_base64: sr.captured_image_base64 ?? prev?.captured_image_base64 };
+    }),
+  };
+};
+
 export default function VerificationFlow() {
   const { testId } = useParams();
   const { token } = useAuth();
@@ -168,7 +181,7 @@ export default function VerificationFlow() {
         { headers }
       );
 
-      setTest(response.data);
+      setTest(prev => mergeTestImages(response.data, prev));
       setSelectedImage(null);
       setNotes("");
       setImageQuality(null);
@@ -202,7 +215,7 @@ export default function VerificationFlow() {
             pollIntervalRef.current = null;
             pollTimeoutRef.current = null;
             const updatedTest = pollRes.data.test;
-            if (updatedTest) setTest(updatedTest);
+            if (updatedTest) setTest(prev => mergeTestImages(updatedTest, prev));
             // Show result as a toast — don't block or jump steps
             const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
             if (pollRes.data.status === "pass") { toast.success(`${stepName}: Passed`, { duration: 3000 }); }
@@ -248,7 +261,7 @@ export default function VerificationFlow() {
         { step_id: currentStepResult.step_id, action, comments },
         { headers }
       );
-      setTest(response.data);
+      setTest(prev => mergeTestImages(response.data, prev));
       toast.success(`Step manually ${action}ed`);
     } catch (error) {
       toast.error("Failed to apply manual override");
@@ -263,7 +276,7 @@ export default function VerificationFlow() {
         { step_id: currentStepResult.step_id, reason },
         { headers }
       );
-      setTest(response.data);
+      setTest(prev => mergeTestImages(response.data, prev));
       toast.success("Step skipped");
       if (activeStep < test.step_results.length - 1) {
         setActiveStep(activeStep + 1);
@@ -284,7 +297,7 @@ export default function VerificationFlow() {
         { step_id: currentStepResult.step_id },
         { headers }
       );
-      setTest(response.data);
+      setTest(prev => mergeTestImages(response.data, prev));
       toast.info("Re-analyzing with updated AI settings...");
 
       // Poll for result
@@ -303,7 +316,7 @@ export default function VerificationFlow() {
             pollIntervalRef.current = null;
             pollTimeoutRef.current = null;
             const updatedTest = pollRes.data.test;
-            if (updatedTest) setTest(updatedTest);
+            if (updatedTest) setTest(prev => mergeTestImages(updatedTest, prev));
             setVerifying(false);
             const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
             if (pollRes.data.status === "pass") toast.success(`${stepName}: Passed (re-analysis)`);
@@ -337,7 +350,7 @@ export default function VerificationFlow() {
   const handleCompleteTest = async () => {
     try {
       const response = await axios.post(`${API}/tests/${testId}/complete`, {}, { headers: { Authorization: `Bearer ${token}` } });
-      setTest(response.data);
+      setTest(prev => mergeTestImages(response.data, prev));
       toast.success(`Test ${response.data.status}!`);
     } catch (error) {
       toast.error("Failed to complete test");
