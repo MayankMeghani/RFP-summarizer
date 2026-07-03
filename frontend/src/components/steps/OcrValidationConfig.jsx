@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { API } from "../../App";
 import { Button } from "../ui/button";
@@ -39,7 +39,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
   const hasRef = Boolean(referenceImageBase64);
   const update = (patch) => onChange({ ...config, ...patch });
 
-  const runDetection = async (base64) => {
+  const runDetection = useCallback(async (base64) => {
     setDetecting(true);
     setDetectError(null);
     setDetected([]);
@@ -55,14 +55,14 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
     } finally {
       setDetecting(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     if (!config.enabled || !referenceImageBase64) return;
     if (referenceImageBase64 === prevRefImage.current) return;
     prevRefImage.current = referenceImageBase64;
     runDetection(referenceImageBase64);
-  }, [config.enabled, referenceImageBase64]);
+  }, [config.enabled, referenceImageBase64, runDetection]);
 
   const handleToggle = (enabled) => {
     update({ enabled });

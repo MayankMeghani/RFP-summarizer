@@ -9,15 +9,19 @@ def _get_s3():
     global _s3_client
     if _s3_client:
         return _s3_client
-    if not S3_ACCESS_KEY or not S3_SECRET_KEY:
+    if not S3_ACCESS_KEY or not S3_SECRET_KEY or not S3_ENDPOINT or not S3_BUCKET:
         return None
     import boto3
-    _s3_client = boto3.client('s3',
-        endpoint_url=S3_ENDPOINT,
-        aws_access_key_id=S3_ACCESS_KEY,
-        aws_secret_access_key=S3_SECRET_KEY,
-        region_name='sgp1'
-    )
+    try:
+        _s3_client = boto3.client('s3',
+            endpoint_url=S3_ENDPOINT,
+            aws_access_key_id=S3_ACCESS_KEY,
+            aws_secret_access_key=S3_SECRET_KEY,
+            region_name='sgp1'
+        )
+    except Exception as e:
+        logging.warning(f"S3 client init failed: {e}")
+        return None
     return _s3_client
 
 
@@ -46,5 +50,5 @@ def upload_base64_to_s3(base64_str: str, key: str) -> str:
 
 
 def s3_enabled() -> bool:
-    """True when S3 credentials are configured."""
-    return bool(S3_ACCESS_KEY and S3_SECRET_KEY)
+    """True when S3 is fully and validly configured."""
+    return bool(S3_ACCESS_KEY and S3_SECRET_KEY and S3_ENDPOINT and S3_BUCKET)

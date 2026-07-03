@@ -101,9 +101,11 @@ export default function VerificationFlow() {
   }, []);
 
   useEffect(() => {
+    const intervals = pollIntervalsRef.current;
+    const timeouts  = pollTimeoutsRef.current;
     return () => {
-      pollIntervalsRef.current.forEach(id => clearInterval(id));
-      pollTimeoutsRef.current.forEach(id => clearTimeout(id));
+      intervals.forEach(id => clearInterval(id));
+      timeouts.forEach(id => clearTimeout(id));
     };
   }, []);
 
