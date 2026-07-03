@@ -40,9 +40,9 @@ def _shape_matches(shape: str, candidate: str) -> bool:
     if len(shape) != len(candidate):
         return False
     for s, c in zip(shape, candidate):
-        if s == "A" and not c.isalpha():
+        if s == "A" and not c.isalnum():   # A = alphanumeric (letter or digit)
             return False
-        if s == "9" and not c.isdigit():
+        if s == "9" and not c.isdigit():   # 9 = digit only
             return False
         if s not in ("A", "9") and s.lower() != c.lower():
             return False
@@ -217,8 +217,12 @@ def _find_anchor_pos(text: str, anchor: str):
     if best_score < 0.70:
         return -1, best_score
 
-    # Ambiguity check: if two candidates score within 0.05, inconclusive
-    if len(scores) > 1 and (best_score - scores[1][1]) < 0.05 and scores[1][1] > 0.70:
+    # Ambiguity: only compare windows that are non-overlapping with the best hit.
+    # Adjacent windows (offset < alen//2) share most characters and trivially score
+    # close to the best — they represent the same occurrence, not a genuine second match.
+    min_sep = max(1, alen // 2)
+    rivals = [(p, s) for p, s in scores[1:] if abs(p - best_pos) >= min_sep and s > 0.70]
+    if rivals and (best_score - rivals[0][1]) < 0.02:
         return -2, best_score  # -2 = ambiguous
 
     return best_pos + alen, best_score  # return END of matched anchor
@@ -238,14 +242,27 @@ def _extract_candidate(text: str, start: int, ref_len: int) -> str:
 
 
 def _evaluate_fixed(candidate: str, expected: str):
-    sim = _sim(candidate, expected)
-    passed = sim >= 0.85
-    return passed, f"similarity={sim:.2f} (threshold 0.85)"
+    elen = len(expected)
+    direct_sim = _sim(candidate, expected)
+    if direct_sim >= 0.85:
+        return True, f"similarity={direct_sim:.2f}"
+    # Candidate may be wider than expected (OCR trailing chars) — check prefix match
+    if len(candidate) > elen:
+        prefix_sim = _sim(candidate[:elen].strip(), expected)
+        if prefix_sim >= 0.85:
+            return True, f"similarity={prefix_sim:.2f} (prefix match)"
+    return False, f"similarity={direct_sim:.2f} (threshold 0.85)"
 
 
 def _evaluate_similar(candidate: str, value: str, shape: str):
     shape_ok = _shape_matches(shape, candidate)
     sim = _sim(candidate, value)
+    # Extraction window is sometimes wider than the value — try trimming to shape length
+    if not shape_ok and shape and len(candidate) > len(shape):
+        trimmed = candidate[:len(shape)].strip()
+        if _shape_matches(shape, trimmed):
+            shape_ok = True
+            sim = _sim(trimmed, value)
     passed = shape_ok or sim >= 0.70
     return passed, f"shape_match={shape_ok}, similarity={sim:.2f}"
 
@@ -350,6 +367,7 @@ def _evaluate_rule(rule: dict, combined: str):
     rtype  = rule.get("type", "fixed")
 
     # ── Locate value candidate ──
+    anchor_end_pos = None  # track for before-anchor fallback
     if anchor:
         end_pos, score = _find_anchor_pos(combined, anchor)
         if end_pos == -2:
@@ -361,6 +379,7 @@ def _evaluate_rule(rule: dict, combined: str):
         ref     = rule.get("value") or rule.get("shape") or ""
         ref_len = len(ref) if ref else 20
         candidate = _extract_candidate(combined, end_pos, ref_len)
+        anchor_end_pos = end_pos
         if not candidate:
             return {"passed": None, "found": None,
                     "reason": "anchor found but nothing follows it"}
@@ -371,29 +390,36 @@ def _evaluate_rule(rule: dict, combined: str):
             return {"passed": None, "found": None, "reason": reason}
 
     # ── Evaluate by type ──
-    if rtype == "fixed":
-        expected = (rule.get("value") or "").strip()
-        if not expected:
-            return {"passed": None, "found": candidate, "reason": "no expected value configured"}
-        passed, reason = _evaluate_fixed(candidate, expected)
+    def _eval(cand):
+        if rtype == "fixed":
+            expected = (rule.get("value") or "").strip()
+            if not expected:
+                return None, "no expected value configured"
+            return _evaluate_fixed(cand, expected)
+        if rtype == "similar":
+            value = (rule.get("value") or "").strip()
+            shape = rule.get("shape") or _derive_shape(value)
+            if not value and not shape:
+                return None, "no value/shape configured"
+            return _evaluate_similar(cand, value, shape)
+        if rtype == "range":
+            return _evaluate_range(cand, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""))
+        return None, f"unknown type '{rtype}'"
 
-    elif rtype == "similar":
-        value = (rule.get("value") or "").strip()
-        shape = rule.get("shape") or _derive_shape(value)
-        if not value and not shape:
-            return {"passed": None, "found": candidate, "reason": "no value/shape configured"}
-        passed, reason = _evaluate_similar(candidate, value, shape)
+    passed, reason = _eval(candidate)
+    if passed is None:
+        return {"passed": None, "found": candidate, "reason": reason}
 
-    elif rtype == "range":
-        passed, reason = _evaluate_range(
-            candidate,
-            rule.get("min", ""),
-            rule.get("max", ""),
-            rule.get("unit", ""),
-        )
-
-    else:
-        return {"passed": None, "found": candidate, "reason": f"unknown type '{rtype}'"}
+    # ── Full-text fallback for non-standard label layouts ────────────────────
+    # When the label is a 2-column layout (value column to the LEFT of label
+    # column), the anchor appears AFTER the value in OCR reading order.
+    # A narrow before-window won't reach it; scanning the full text will.
+    if not passed and anchor_end_pos is not None:
+        fb_cand, _ = _find_standalone(combined, rule)
+        if fb_cand and fb_cand != candidate:
+            passed_fb, reason_fb = _eval(fb_cand)
+            if passed_fb:
+                return {"passed": True, "found": fb_cand, "reason": reason_fb + " (layout fallback)"}
 
     return {"passed": passed, "found": candidate, "reason": reason}
 

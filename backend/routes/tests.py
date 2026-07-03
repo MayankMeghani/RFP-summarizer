@@ -299,7 +299,26 @@ def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
 async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
     """Background task: run Gemini AI analysis with auto-retry on transient failures."""
     import time as _time
+    try:
+        await _run_ai_analysis_inner(test_id, step_id, image_base64, step, notes, tolerance_config, product_type_name)
+    except Exception as _top_exc:
+        logger.error("[VERIFY][BG] Unhandled exception for step '%s': %s", step.get("name"), _top_exc, exc_info=True)
+        try:
+            verified_at = datetime.now(timezone.utc).isoformat()
+            await db.test_sessions.update_one(
+                {"id": test_id, "step_results.step_id": step_id},
+                {"$set": {
+                    "step_results.$.status": "warning",
+                    "step_results.$.ai_analysis": {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0},
+                    "step_results.$.verified_at": verified_at,
+                }}
+            )
+        except Exception:
+            pass  # DB write failed too — nothing we can do, step stays stuck
 
+
+async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
+    import time as _time
     RETRY_DELAYS = [2, 5]  # seconds between attempts; len+1 = max attempts
     max_attempts = len(RETRY_DELAYS) + 1
     status = "warning"
@@ -313,58 +332,15 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
             ocr_val_result = await ocr_validate_rules(ocr_config["rules"], image_base64)
             ocr_passed = ocr_val_result.get("passed")  # True / False / None
 
-            if ocr_passed is not None:
-                # Definitive OCR result — build summary and skip AI
-                rule_lines = []
-                for r in ocr_val_result.get("results", []):
-                    if r["passed"] is True:
-                        rule_lines.append(f"{r['label']}: \"{r['found']}\" ✓")
-                    elif r["passed"] is False:
-                        rule_lines.append(f"{r['label']}: \"{r['found']}\" ✗ ({r['reason']})")
-                    else:
-                        rule_lines.append(f"{r['label']}: inconclusive")
-
-                summary = ("OCR validation passed. " if ocr_passed else "OCR validation failed. ") + \
-                          "  ".join(rule_lines)
-                status = "pass" if ocr_passed else "fail"
-                ai_result = {
-                    "status": status,
-                    "summary": summary,
-                    "confidence": 95,
-                    "source": "ocr_validation",
-                    "ocr_results": ocr_val_result.get("results", []),
-                }
-                logger.info("[VERIFY][OCR] Step '%s' → %s (%d rules, %d inconclusive)",
-                            step.get("name"), status,
-                            len(ocr_val_result.get("results", [])),
-                            ocr_val_result.get("inconclusive_count", 0))
-
-                # Write result immediately and return — no need for AI
-                ocr_text = _extract_ocr_text(step, ai_result)
-                verified_at = datetime.now(timezone.utc).isoformat()
-                await db.test_sessions.update_one(
-                    {"id": test_id, "step_results.step_id": step_id},
-                    {"$set": {
-                        "step_results.$.status": status,
-                        "step_results.$.ai_analysis": ai_result,
-                        "step_results.$.ocr_text": ocr_text,
-                        "step_results.$.ocr_validation_result": ocr_val_result,
-                        "step_results.$.verified_at": verified_at,
-                    }}
-                )
-                session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
-                if session:
-                    current_step, final_status, completed_at = _calculate_session_progress(session, step.get("step_number", 1))
-                    await db.test_sessions.update_one(
-                        {"id": test_id},
-                        {"$set": {"current_step": current_step, "status": final_status, "completed_at": completed_at}}
-                    )
-                return
-
-            else:
-                # All rules inconclusive — log and fall through to AI
-                logger.info("[VERIFY][OCR] Step '%s' fully inconclusive (%d rules), falling back to AI",
-                            step.get("name"), len(ocr_config["rules"]))
+            # OCR pilot mode: always store OCR result and fall through to AI regardless of outcome.
+            # This lets us compare OCR vs AI results side-by-side during the pilot.
+            logger.info("[VERIFY][OCR] Step '%s' → ocr_passed=%s (%d rules), continuing to AI (pilot mode)",
+                        step.get("name"), ocr_passed,
+                        len(ocr_val_result.get("results", [])))
+            await db.test_sessions.update_one(
+                {"id": test_id, "step_results.step_id": step_id},
+                {"$set": {"step_results.$.ocr_validation_result": ocr_val_result}}
+            )
 
         except Exception as e:
             logger.warning("[VERIFY][OCR] OCR validation error for '%s': %s — falling back to AI", step.get("name"), e)

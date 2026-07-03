@@ -50,7 +50,7 @@ const getStatusIcon = (status) => {
   }
 };
 
-const OcrResultsBreakdown = ({ results }) => {
+const OcrResultsBreakdown = ({ results, combinedText, aiDecided = false }) => {
   const [open, setOpen] = useState(false);
   const passed  = results.filter(r => r.passed === true).length;
   const failed  = results.filter(r => r.passed === false).length;
@@ -64,12 +64,18 @@ const OcrResultsBreakdown = ({ results }) => {
         onClick={() => setOpen(o => !o)}
       >
         <ScanText className="w-3.5 h-3.5 shrink-0" />
-        OCR Validation — {passed} passed · {failed} failed{unclear > 0 ? ` · ${unclear} inconclusive` : ""}
+        OCR Scan{aiDecided ? " (inconclusive → AI decided)" : ` — ${passed} passed · ${failed} failed${unclear > 0 ? ` · ${unclear} inconclusive` : ""}`}
         <ChevronDown className={`w-3.5 h-3.5 ml-auto transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
       {open && (
         <div className="mt-2 space-y-1.5">
+          {combinedText && (
+            <div className="rounded px-2 py-1.5 bg-muted/40 text-xs">
+              <p className="font-medium text-muted-foreground mb-0.5">Extracted text</p>
+              <p className="font-mono break-all leading-relaxed">{combinedText}</p>
+            </div>
+          )}
           {results.map((r, i) => (
             <div key={i} className={`flex items-start gap-2 rounded px-2 py-1.5 text-xs ${
               r.passed === true  ? "bg-emerald-50 dark:bg-emerald-950/30" :
@@ -84,13 +90,8 @@ const OcrResultsBreakdown = ({ results }) => {
                 {r.found != null && (
                   <span className="ml-1.5 font-mono text-muted-foreground">"{r.found}"</span>
                 )}
-                {r.passed === false && r.reason && (
+                {r.reason && (
                   <p className="text-muted-foreground mt-0.5 opacity-80">{r.reason}</p>
-                )}
-                {r.passed === null && (
-                  <p className="text-muted-foreground mt-0.5 opacity-80">
-                    {r.reason || "Could not locate field — AI decided"}
-                  </p>
                 )}
               </div>
             </div>
@@ -233,6 +234,16 @@ export const StepVerificationPanel = ({
                           or retake the photo below, or use Manual Accept / Reject.
                         </p>
                       </div>
+                      {/* Show OCR results even when AI failed */}
+                      {currentStepResult.ocr_validation_result?.results?.length > 0 && (
+                        <div className="mt-3 pt-3 border-t border-orange-300 dark:border-orange-700">
+                          <OcrResultsBreakdown
+                            results={currentStepResult.ocr_validation_result.results}
+                            combinedText={currentStepResult.ocr_validation_result.combined_text}
+                            aiDecided
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -266,10 +277,22 @@ export const StepVerificationPanel = ({
                     </div>
                   )}
 
-                  {/* OCR validation breakdown — shown when result came from PaddleOCR */}
+                  {/* OCR validation breakdown — definitive result */}
                   {currentStepResult.ai_analysis?.source === "ocr_validation" &&
                     currentStepResult.ai_analysis?.ocr_results?.length > 0 && (
-                    <OcrResultsBreakdown results={currentStepResult.ai_analysis.ocr_results} />
+                    <OcrResultsBreakdown
+                      results={currentStepResult.ai_analysis.ocr_results}
+                      combinedText={currentStepResult.ai_analysis.combined_text}
+                    />
+                  )}
+                  {/* OCR was inconclusive — AI decided, but show what OCR extracted */}
+                  {currentStepResult.ai_analysis?.source !== "ocr_validation" &&
+                    currentStepResult.ocr_validation_result?.results?.length > 0 && (
+                    <OcrResultsBreakdown
+                      results={currentStepResult.ocr_validation_result.results}
+                      combinedText={currentStepResult.ocr_validation_result.combined_text}
+                      aiDecided
+                    />
                   )}
 
                   {currentStepResult.status === "warning" && (
