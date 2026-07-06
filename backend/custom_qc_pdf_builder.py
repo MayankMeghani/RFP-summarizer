@@ -25,16 +25,17 @@ from reportlab.platypus import (
 logger = logging.getLogger(__name__)
 
 # ── Logo path (alongside this file, or override via env) ──────────────────────
+_STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 LOGO_PATH = os.environ.get(
     "AXIS_LOGO_PATH",
-    os.path.join(os.path.dirname(__file__), "Axis_Logo.png"),
+    os.path.join(_STATIC_DIR, "Axis_Logo.png"),
 )
 
 # ── Watermark path — same logo, drawn faintly centred on every page ───────────
 # Set AXIS_WATERMARK_PATH env var or pass watermark_path= to build_custom_qc_report()
 WATERMARK_PATH = os.environ.get(
     "AXIS_WATERMARK_PATH",
-    os.path.join(os.path.dirname(__file__), "Axis_Logo.png"),
+    os.path.join(_STATIC_DIR, "Axis_Logo.png"),
 )
 
 # Watermark opacity (0.0 = invisible, 1.0 = fully opaque). 0.08 gives a subtle ghost.
@@ -59,6 +60,10 @@ def _fmt_date(raw: str) -> str:
 # ── Page dimensions ────────────────────────────────────────────────────────────
 PAGE_WIDTH, PAGE_HEIGHT = A4
 MARGIN = 40
+# SimpleDocTemplate wraps content in a Frame with leftPadding=rightPadding=6 (default).
+# Content (Paragraphs and Tables) must use this inner width so everything aligns.
+_FRAME_PAD   = 6
+CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN - 2 * _FRAME_PAD
 
 # ── Color palette  (matches sample report) ────────────────────────────────────
 # Header bar: white background, thin bottom rule
@@ -107,6 +112,7 @@ def _get_styles():
         textColor=BLACK,
         alignment=TA_LEFT,
         spaceBefore=4, spaceAfter=0,
+        leftIndent=0,
     )
 
     section_header = ParagraphStyle(
@@ -183,14 +189,18 @@ def _build_header(story, styles, report_data=None):
              "Water Analyser System Inspection Report")
     doc_no = rd.get("doc_no") or tmpl.get("doc_no") or ""
 
-    content_width = PAGE_WIDTH - 2 * MARGIN
+    content_width = CONTENT_WIDTH
 
     # ── Logo ──────────────────────────────────────────────────────────────────
     logo_cell: object
+    _LOGO_H = 42  # desired rendered height (pt)
+    _rendered_logo_w = 110  # default column reservation (overridden when image loads)
     if os.path.exists(LOGO_PATH):
-        logo = Image(LOGO_PATH)
-        logo.drawHeight = 40
-        logo.drawWidth  = 50
+        from reportlab.lib.utils import ImageReader as _IR
+        _ir = _IR(LOGO_PATH)
+        _iw, _ih = _ir.getSize()
+        _rendered_logo_w = int(_LOGO_H * _iw / _ih)  # preserve aspect ratio
+        logo = Image(LOGO_PATH, width=_rendered_logo_w, height=_LOGO_H)
         logo_cell = logo
     else:
         # Fallback plain text if logo file missing
@@ -206,8 +216,8 @@ def _build_header(story, styles, report_data=None):
     )
 
     # Top bar: logo | spacer | doc no
-    logo_col_w = 120
-    doc_no_col_w = 180
+    logo_col_w  = _rendered_logo_w + 18  # logo + small breathing room
+    doc_no_col_w = 160
     mid_col_w = content_width - logo_col_w - doc_no_col_w
 
     top_bar = Table(
@@ -220,6 +230,7 @@ def _build_header(story, styles, report_data=None):
         ('TOPPADDING',    (0, 0), (-1, -1), 2),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
         ('LEFTPADDING',   (0, 0), (-1, -1), 4),
+        ('LEFTPADDING',   (0, 0), (0,  -1), 0),   # logo cell: flush with table borders below
         ('RIGHTPADDING',  (0, 0), (-1, -1), 4),
     ]))
     story.append(top_bar)
@@ -242,7 +253,7 @@ def _build_header(story, styles, report_data=None):
 
 
 def _build_general_details(story, general_details, styles):
-    content_width = PAGE_WIDTH - 2 * MARGIN
+    content_width = CONTENT_WIDTH
 
     # Section label — teal text, no box fill
     story.append(Paragraph("<b>General Detail</b>", styles['section_header']))
@@ -284,7 +295,7 @@ def _build_general_details(story, general_details, styles):
 
 
 def _build_grid_subsection(story, item, styles):
-    content_width = PAGE_WIDTH - 2 * MARGIN
+    content_width = CONTENT_WIDTH
     particular  = str(item.get("particular", item.get("check_point", "")))
     observation = item.get("observation", [])
     grid_config = item.get("grid_config") or {}
@@ -359,7 +370,7 @@ def _build_grid_subsection(story, item, styles):
 
 
 def _build_section_table(story, section_label, section_title, items, styles, show_required_value_column=False):
-    content_width = PAGE_WIDTH - 2 * MARGIN
+    content_width = CONTENT_WIDTH
 
     sr_col       = 40
     remarks_col  = 100
@@ -451,7 +462,7 @@ def _build_section_table(story, section_label, section_title, items, styles, sho
 
 
 def _build_legend(story, styles):
-    content_width = PAGE_WIDTH - 2 * MARGIN
+    content_width = CONTENT_WIDTH
     legend_text = (
         '<b>Legend:</b>  '
         '<font color="#2e7d32">○</font> : No Defect    '
@@ -474,7 +485,7 @@ def _build_legend(story, styles):
 
 
 def _build_signature(story, qc_engineer_name, styles):
-    content_width = PAGE_WIDTH - 2 * MARGIN
+    content_width = CONTENT_WIDTH
     sig_line = "_" * 38
     center_sig = ParagraphStyle(
         'SigCenter', parent=styles['footer'], alignment=TA_CENTER,
