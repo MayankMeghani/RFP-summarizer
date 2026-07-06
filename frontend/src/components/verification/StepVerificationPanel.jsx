@@ -295,6 +295,23 @@ export const StepVerificationPanel = ({
                     />
                   )}
 
+                  {/* Re-verify with same photo — available for fail/warning results */}
+                  {(currentStepResult.status === "fail" || currentStepResult.status === "warning") &&
+                    currentStepResult.captured_image_base64 && (
+                    <div className="mt-3 pt-3 border-t border-current/10">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={onReAnalyze}
+                        disabled={verifying}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
+                        Re-verify with same photo
+                      </Button>
+                    </div>
+                  )}
+
                   {currentStepResult.status === "warning" && (
                     <div className="mt-3 pt-3 border-t border-amber-300 dark:border-amber-700 flex items-start gap-2">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
