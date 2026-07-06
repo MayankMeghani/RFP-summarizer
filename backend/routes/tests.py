@@ -324,26 +324,33 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
     status = "warning"
     ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
     ocr_val_result = None
+    ocr_elapsed = None
 
     # ── OCR validation (runs before AI for OCR-configured steps) ──────────────
     ocr_config = step.get("ocr_validation") or {}
     if ocr_config.get("enabled") and ocr_config.get("rules"):
+        ocr_start = _time.time()
         try:
             ocr_val_result = await ocr_validate_rules(ocr_config["rules"], image_base64)
+            ocr_elapsed = _time.time() - ocr_start
             ocr_passed = ocr_val_result.get("passed")  # True / False / None
 
             # OCR pilot mode: always store OCR result and fall through to AI regardless of outcome.
             # This lets us compare OCR vs AI results side-by-side during the pilot.
-            logger.info("[VERIFY][OCR] Step '%s' → ocr_passed=%s (%d rules), continuing to AI (pilot mode)",
-                        step.get("name"), ocr_passed,
+            logger.info("[VERIFY][OCR] Step '%s' for test %s | ocr=%.2fs | ocr_passed=%s (%d rules), continuing to AI (pilot mode)",
+                        step.get("name"), test_id[:8], ocr_elapsed, ocr_passed,
                         len(ocr_val_result.get("results", [])))
+            if ocr_elapsed > 5:
+                logger.warning(f"[VERIFY][OCR][SLOW] OCR took {ocr_elapsed:.2f}s for step '{step.get('name')}'")
             await db.test_sessions.update_one(
                 {"id": test_id, "step_results.step_id": step_id},
                 {"$set": {"step_results.$.ocr_validation_result": ocr_val_result}}
             )
 
         except Exception as e:
-            logger.warning("[VERIFY][OCR] OCR validation error for '%s': %s — falling back to AI", step.get("name"), e)
+            ocr_elapsed = _time.time() - ocr_start
+            logger.warning("[VERIFY][OCR] OCR validation error for '%s' after %.2fs: %s — falling back to AI",
+                           step.get("name"), ocr_elapsed, e)
 
     for attempt in range(1, max_attempts + 1):
         ai_start = _time.time()
@@ -414,6 +421,8 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
             logger.info(f"[VERIFY][BG] Step '{step.get('name')}' for test {test_id[:8]} | attempt={attempt} | ai={ai_elapsed:.1f}s | result={status}")
             if ai_elapsed > 20:
                 logger.warning(f"[VERIFY][BG][SLOW] AI took {ai_elapsed:.1f}s for step '{step.get('name')}'")
+            ocr_display = f"{ocr_elapsed:.2f}s" if ocr_elapsed is not None else "skipped"
+            logger.info(f"[VERIFY][TIMING] step='{step.get('name')}' test={test_id[:8]} ocr={ocr_display} ai={ai_elapsed:.2f}s")
             break
 
         except Exception as e:
@@ -449,6 +458,8 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
         "step_results.$.ai_analysis": ai_result,
         "step_results.$.ocr_text": ocr_text,
         "step_results.$.verified_at": verified_at,
+        "step_results.$.ai_elapsed_ms": round(ai_elapsed * 1000) if ai_elapsed is not None else None,
+        "step_results.$.ocr_elapsed_ms": round(ocr_elapsed * 1000) if ocr_elapsed is not None else None,
     }
     if ocr_val_result:
         ai_update["step_results.$.ocr_validation_result"] = ocr_val_result
