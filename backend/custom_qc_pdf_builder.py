@@ -19,7 +19,7 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, HRFlowable,
-    Image,
+    Image, KeepTogether,
 )
 
 logger = logging.getLogger(__name__)
@@ -574,8 +574,7 @@ def _build_signature(story, qc_engineer_name, styles):
         ('TOPPADDING',    (0, 0), (-1, -1), 2),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
     ]))
-    story.append(Spacer(1, 30))
-    story.append(st)
+    story.append(KeepTogether([Spacer(1, 30), st]))
 
 
 def _build_footer(story, report_data, styles, doc):

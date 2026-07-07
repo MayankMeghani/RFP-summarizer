@@ -93,7 +93,6 @@ const makeDefaultGrid = (rows, cols) => ({
   show_index: false,
   rows: Array.from({ length: rows }, () => ({
     defaults: Array(cols).fill(""),
-    extraction_keys: Array(cols).fill(""),
   })),
 });
 
@@ -103,7 +102,6 @@ const resizeGrid = (gc, newRows, newCols) => {
     const existing = gc.rows?.[i];
     return {
       defaults: Array.from({ length: newCols }, (_, j) => existing?.defaults?.[j] ?? ""),
-      extraction_keys: Array.from({ length: newCols }, (_, j) => existing?.extraction_keys?.[j] ?? ""),
     };
   });
   return { ...gc, col_headers, rows };
@@ -1075,7 +1073,7 @@ export default function ProductTypesPage() {
                                           {(row.grid_config.rows || []).map((gridRow, rI) => (
                                             <tr key={rI} className={rI % 2 === 1 ? "bg-muted/20" : ""}>
                                               {row.grid_config.show_index && (
-                                                <td className="border-r border-b px-2 py-1 text-center text-muted-foreground w-8 align-top">{rI + 1}</td>
+                                                <td className="border-r border-b px-2 py-1 text-center text-muted-foreground w-8">{rI + 1}</td>
                                               )}
                                               {(gridRow.defaults || []).map((defVal, cI) => (
                                                 <td key={cI} className="border-r border-b px-1 py-1">
@@ -1091,18 +1089,6 @@ export default function ProductTypesPage() {
                                                     placeholder="default…"
                                                     className="h-6 text-xs border-0 bg-transparent p-0 min-w-[60px]"
                                                   />
-                                                  <Input
-                                                    value={gridRow.extraction_keys?.[cI] || ""}
-                                                    onChange={(e) => {
-                                                      const rows = [...row.grid_config.rows];
-                                                      const extraction_keys = [...(rows[rI].extraction_keys || Array((rows[rI].defaults || []).length).fill(""))];
-                                                      extraction_keys[cI] = e.target.value;
-                                                      rows[rI] = { ...rows[rI], extraction_keys };
-                                                      updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
-                                                    }}
-                                                    placeholder="AI key…"
-                                                    className="h-5 text-[10px] border-0 bg-transparent p-0 min-w-[60px] text-blue-500 placeholder:text-blue-300"
-                                                  />
                                                 </td>
                                               ))}
                                             </tr>
@@ -1111,7 +1097,7 @@ export default function ProductTypesPage() {
                                       </table>
                                     </div>
                                   )}
-                                  <p className="text-xs text-muted-foreground">Top input = default value. <span className="text-blue-500">Blue input</span> = AI extraction key from <code>detected_values</code> (overrides default when extracted).</p>
+                                  <p className="text-xs text-muted-foreground">Pre-fill default values in the grid. Empty cells → QC engineer fills at report time.</p>
                                 </div>
                               ) : (row.source || "step_result") === "step_result" ? (
                                 <div className="flex items-center gap-1.5">

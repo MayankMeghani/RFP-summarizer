@@ -426,7 +426,8 @@ export default function CustomQCReportPage() {
   const backPath = user?.role === "quality_engineer" ? "/tester/reports" : "/admin/reports";
 
   const renderGridSection = (row, idx, sectionKey) => {
-    const hasRowLabels = (row.grid_config.rows || []).some((r) => r.label?.trim());
+    const gc = row.grid_config;
+    const showIndex = !!gc.show_index;
     return (
     <div key={`grid-${sectionKey}-${idx}`} className="rounded-md border overflow-x-auto">
       <div className="bg-muted/60 px-3 py-2 border-b">
@@ -435,22 +436,22 @@ export default function CustomQCReportPage() {
       <table className="text-sm border-collapse w-full">
         <thead>
           <tr className="bg-slate-100">
-            {hasRowLabels && (
-              <th className="border border-slate-300 px-3 py-2 text-left font-medium text-slate-600 text-xs">Particulars</th>
+            {showIndex && (
+              <th className="border border-slate-300 px-2 py-2 text-center font-medium text-slate-600 text-xs w-8">#</th>
             )}
-            {(row.grid_config.col_headers || []).map((h, cIdx) => (
+            {(gc.col_headers || []).map((h, cIdx) => (
               <th key={cIdx} className="border border-slate-300 px-3 py-2 text-center font-medium text-slate-600 text-xs whitespace-nowrap">{h}</th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {(row.grid_config.rows || []).map((gridRow, rIdx) => {
+          {(gc.rows || []).map((gridRow, rIdx) => {
             const obsArr = Array.isArray(row.observation) ? row.observation : [];
             const rowVals = Array.isArray(obsArr[rIdx]) ? obsArr[rIdx] : [];
             return (
               <tr key={rIdx} className={rIdx % 2 === 1 ? "bg-slate-50" : ""}>
-                {hasRowLabels && (
-                  <td className="border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700">{gridRow.label}</td>
+                {showIndex && (
+                  <td className="border border-slate-300 px-2 py-1 text-center text-xs text-slate-500">{rIdx + 1}</td>
                 )}
                 {(gridRow.defaults || []).map((defVal, cIdx) => {
                   const cellVal = rowVals[cIdx] !== undefined ? rowVals[cIdx] : (defVal ?? "");
