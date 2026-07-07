@@ -625,12 +625,14 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
     report_template = None
     report_title = None
     session_field_mappings = {}
+    report_header_config = None
     product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1})
     if product and product.get("product_type_id"):
         session_field_mappings = product.get("qc_session_mappings") or {}
         product_type = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0})
         if product_type:
             report_template = product_type.get("report_template")
+            report_header_config = product_type.get("report_header_config") or None
             if report_template:
                 report_title = (report_template.get("title") or product_type.get("name", "System Inspection Report"))
 
@@ -1141,11 +1143,37 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
     report_data = session.get("custom_qc_report")
     if not report_data:
         raise HTTPException(status_code=400, detail="Custom QC report not saved yet. Please prepare and save first.")
-    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "model_name": 1})
+
+    # Fetch product → model_name and product_type → report_header_config + live report_template
+    product = await db.products.find_one(
+        {"id": session.get("product_id")},
+        {"_id": 0, "model_name": 1, "product_type_id": 1}
+    )
     model_name = (product or {}).get("model_name") or ""
+    header_config = None
+    if product and product.get("product_type_id"):
+        pt = await db.product_types.find_one(
+            {"id": product["product_type_id"]},
+            {"_id": 0, "report_header_config": 1, "report_template": 1}
+        )
+        header_config = (pt or {}).get("report_header_config") or None
+        # Always apply the current template's general_detail_fields so that
+        # removing the section in the template editor is reflected immediately.
+        live_template = (pt or {}).get("report_template") or {}
+        if "general_detail_fields" in live_template:
+            saved_rt = report_data.get("report_template") or {}
+            report_data = {
+                **report_data,
+                "report_template": {**saved_rt, "general_detail_fields": live_template["general_detail_fields"]},
+            }
+
     try:
         from custom_qc_pdf_builder import build_custom_qc_report
-        pdf_bytes = build_custom_qc_report(report_data, model_name=model_name)
+        pdf_bytes = build_custom_qc_report(
+            report_data,
+            model_name=model_name,
+            header_config=header_config,
+        )
     except Exception as e:
         logger.error(f"[CustomQC] PDF generation failed for test {test_id[:8]}: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")

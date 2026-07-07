@@ -481,9 +481,11 @@ export default function CustomQCReportPage() {
 
     return (
     <Card key={sectionKey}>
-      <CardHeader>
-        <CardTitle className="text-base">{section.title}</CardTitle>
-      </CardHeader>
+      {section.title && (
+        <CardHeader>
+          <CardTitle className="text-base">{section.title}</CardTitle>
+        </CardHeader>
+      )}
       <CardContent className="space-y-4">
         {regularRows.length > 0 && (
         <div className="rounded-md border">
@@ -637,37 +639,41 @@ export default function CustomQCReportPage() {
         </Button>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">General Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {(reportTemplate?.general_detail_fields || [
-              { key: "qc_engineer",         label: "QC Engineer",                  required: false },
-              { key: "date_of_inspection",  label: "Date of Inspection",            required: false },
-              { key: "customer_name",       label: "Customer Name",                 required: true  },
-              { key: "customer_po_wo",      label: "Customer PO / WO No & Date",   required: true  },
-              { key: "asl_so_no",           label: "ASL SO No. & Date",             required: true  },
-              { key: "enclosure_serial_no", label: "Enclosure Serial No.",          required: false },
-            ]).map((field) => (
-              <div key={field.key} className="space-y-2">
-                <Label htmlFor={field.key}>
-                  {field.label}
-                  {field.required && <span className="text-red-500 ml-1">*</span>}
-                </Label>
-                <Input
-                  id={field.key}
-                  type={field.key === "date_of_inspection" ? "date" : "text"}
-                  value={generalDetails[field.key] ?? ""}
-                  onChange={(e) => updateGeneralDetail(field.key, e.target.value)}
-                  placeholder={field.required ? `Enter ${field.label.toLowerCase()}` : ""}
-                />
+      {(() => {
+        const gdFields = reportTemplate?.general_detail_fields;
+        if (Array.isArray(gdFields) && gdFields.length === 0) return null;
+        const fields = gdFields || [
+          { key: "qc_engineer",         label: "QC Engineer",                required: false },
+          { key: "date_of_inspection",  label: "Date of Inspection",          required: false },
+          { key: "customer_name",       label: "Customer Name",               required: true  },
+          { key: "customer_po_wo",      label: "Customer PO / WO No & Date", required: true  },
+          { key: "asl_so_no",           label: "ASL SO No. & Date",           required: true  },
+          { key: "enclosure_serial_no", label: "Enclosure Serial No.",        required: false },
+        ];
+        return (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">General Details</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {fields.map((field) => (
+                  <div key={field.key} className="space-y-2">
+                    <Label htmlFor={field.key}>{field.label}</Label>
+                    <Input
+                      id={field.key}
+                      type={field.key === "date_of_inspection" ? "date" : "text"}
+                      value={generalDetails[field.key] ?? field.default_value ?? ""}
+                      onChange={(e) => updateGeneralDetail(field.key, e.target.value)}
+                      placeholder={field.default_value || ""}
+                    />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {Object.entries(sections).map(([key, section]) => renderSectionTable(key, section))}
 

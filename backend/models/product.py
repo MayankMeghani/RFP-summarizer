@@ -140,6 +140,7 @@ class ProductTypeCreate(BaseModel):
     default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
     report_template: Optional[Dict[str, Any]] = None
+    report_header_config: Optional[Dict[str, Any]] = None  # org branding for QC PDF header
 
 
 class ProductTypeResponse(BaseModel):
@@ -153,6 +154,7 @@ class ProductTypeResponse(BaseModel):
     default_test_input_fields: Optional[List[Dict[str, Any]]] = None
     default_phases: List[str]
     report_template: Optional[Dict[str, Any]] = None
+    report_header_config: Optional[Dict[str, Any]] = None
     created_at: str
     created_by: str
 

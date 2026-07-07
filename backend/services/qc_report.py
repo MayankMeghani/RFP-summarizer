@@ -91,6 +91,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
     symbol_acc = {}   # -> worst symbol string
     text_acc = {}     # -> list of unique text values
     packing_acc = {}  # -> worst packing/touchup/inclusion string
+    grid_acc = {}     # -> 2D list of extracted cell values (None = not extracted)
     step_hit_keys = set()  # keys touched by at least one executed step result
 
     # Build row state from template — static + session_field filled immediately
@@ -138,7 +139,11 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                     text_acc[key] = []
                 elif obs_type in ("packing", "touchup", "inclusion"):
                     packing_acc[key] = ""
-                elif obs_type not in ("multi_column", "grid"):
+                elif obs_type == "grid" and grid_config:
+                    n_rows = len(grid_config.get("rows") or [])
+                    n_cols = len(grid_config.get("col_headers") or [])
+                    grid_acc[key] = [[None] * n_cols for _ in range(n_rows)]
+                elif obs_type not in ("multi_column",):
                     symbol_acc[key] = None
         section_rows[sec_key] = rows
 
@@ -196,6 +201,24 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                         existing.append(val)
                     text_acc[key] = existing
 
+            elif obs_type == "grid":
+                dv = ai_analysis.get("detected_values") or {}
+                gc = target.get("_grid_config") or {}
+                gc_rows = gc.get("rows") or []
+                acc = grid_acc.get(key)
+                if acc is not None and isinstance(dv, dict):
+                    for rI, gc_row in enumerate(gc_rows):
+                        if rI >= len(acc):
+                            break
+                        eks = gc_row.get("extraction_keys") or []
+                        for cI, ek in enumerate(eks):
+                            if cI >= len(acc[rI]):
+                                break
+                            if ek and ek.strip():
+                                raw = dv.get(ek.strip())
+                                if raw is not None:
+                                    acc[rI][cI] = str(raw).strip()
+
             elif obs_type in ("packing", "touchup", "inclusion"):
                 if obs_type == "packing":
                     val = "Properly Done" if status == "pass" else ("Needs Attention" if status in ("fail", "warning") else "Not Done")
@@ -217,7 +240,17 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             if row["source"] == "step_result":
                 key = (sec_key, row["id"])
                 obs_type = row["observationType"]
-                if obs_type in ("multi_column", "grid"):
+                if obs_type == "grid":
+                    acc = grid_acc.get(key)
+                    if acc:
+                        obs = row["observation"]
+                        for rI, row_vals in enumerate(acc):
+                            for cI, val in enumerate(row_vals):
+                                if val is not None and rI < len(obs) and cI < len(obs[rI]):
+                                    obs[rI][cI] = val
+                        row["observation"] = obs
+                    configured = True
+                elif obs_type == "multi_column":
                     configured = True  # manual entry row — always considered configured
                 elif obs_type == "text":
                     row["observation"] = row["_separator"].join(text_acc.get(key, []))

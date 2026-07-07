@@ -90,9 +90,10 @@ const makeNewRow = (sectionKey, existingRows) => ({
 
 const makeDefaultGrid = (rows, cols) => ({
   col_headers: Array.from({ length: cols }, (_, i) => `Column ${i + 1}`),
-  rows: Array.from({ length: rows }, (_, i) => ({
-    label: "",
+  show_index: false,
+  rows: Array.from({ length: rows }, () => ({
     defaults: Array(cols).fill(""),
+    extraction_keys: Array(cols).fill(""),
   })),
 });
 
@@ -101,18 +102,18 @@ const resizeGrid = (gc, newRows, newCols) => {
   const rows = Array.from({ length: newRows }, (_, i) => {
     const existing = gc.rows?.[i];
     return {
-      label: existing?.label ?? "",
       defaults: Array.from({ length: newCols }, (_, j) => existing?.defaults?.[j] ?? ""),
+      extraction_keys: Array.from({ length: newCols }, (_, j) => existing?.extraction_keys?.[j] ?? ""),
     };
   });
-  return { col_headers, rows };
+  return { ...gc, col_headers, rows };
 };
 
 const normalizeTemplate = (template) => {
   if (!template) return null;
   return {
     ...template,
-    general_detail_fields: template.general_detail_fields || DEFAULT_GENERAL_FIELDS,
+    general_detail_fields: template.general_detail_fields ?? DEFAULT_GENERAL_FIELDS,
     sections: (template.sections || []).map((section) => ({
       ...section,
       rows: (section.rows || []).map((row, idx) => normalizeTemplateRow(row, section.key, idx)),
@@ -128,6 +129,14 @@ export default function ProductTypesPage() {
   const [editingType, setEditingType] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const DEFAULT_HEADER_CONFIG = {
+    org_name: "",
+    org_address: [""],
+    org_contact: "",
+    org_logo_b64: "",
+    org_website: "",
+  };
+
   const [formData, setFormData] = useState({
     name: "",
     code: "",
@@ -139,8 +148,10 @@ export default function ProductTypesPage() {
     default_phases: ["phase_1", "phase_2", "phase_3"],
     has_qc_report: false,
     report_template: null,
+    report_header_config: null,
   });
   const [showReportTemplate, setShowReportTemplate] = useState(false);
+  const [showBranding, setShowBranding] = useState(false);
   const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
   const [newFieldOption, setNewFieldOption] = useState("");
   const [newPower, setNewPower] = useState("");
@@ -176,10 +187,12 @@ export default function ProductTypesPage() {
         default_test_input_fields: type.default_test_input_fields || [],
         default_phases: type.default_phases,
         report_template: normalizeTemplate(type.report_template),
+        report_header_config: type.report_header_config || null,
       });
       setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
       setNewFieldOption("");
       setShowReportTemplate(!!type.report_template);
+      setShowBranding(false);
     } else {
       setEditingType(null);
       setFormData({
@@ -193,10 +206,12 @@ export default function ProductTypesPage() {
         default_test_input_fields: [],
         default_phases: ["phase_1", "phase_2", "phase_3"],
         report_template: null,
+        report_header_config: null,
       });
       setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
       setNewFieldOption("");
       setShowReportTemplate(false);
+      setShowBranding(false);
     }
     setShowDialog(true);
   };
@@ -230,7 +245,14 @@ export default function ProductTypesPage() {
     try {
       const { has_power_config, has_qc_report, ...payload } = formData;
       if (!has_power_config) payload.default_power_options = null;
-      if (!has_qc_report) payload.report_template = null;
+      if (!has_qc_report) {
+        payload.report_template = null;
+        payload.report_header_config = null;
+      }
+      // Clean up report_header_config if no custom branding was actually set
+      if (payload.report_header_config && !payload.report_header_config.org_name && !payload.report_header_config.org_logo_b64) {
+        payload.report_header_config = null;
+      }
       if (editingType) {
         await axios.put(`${API}/product-types/${editingType.id}`, payload, { headers });
         toast.success("Product type updated");
@@ -595,7 +617,6 @@ export default function ProductTypesPage() {
                     if (checked && !formData.report_template) {
                       update.report_template = {
                         title: `${formData.name || "Product"} Inspection Report`,
-                        company: "AXIS SOLUTIONS LIMITED",
                         general_detail_fields: DEFAULT_GENERAL_FIELDS,
                         sections: [{ key: "section_a", title: "Section A", rows: [makeNewRow("section_a", [])] }],
                       };
@@ -608,6 +629,135 @@ export default function ProductTypesPage() {
                   }}
                 />
               </div>
+
+              {/* Report Branding */}
+              {formData.has_qc_report && (
+              <div className="space-y-2 border-t pt-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
+                    Report Branding
+                    <span className="text-xs font-normal text-muted-foreground">(org logo & address in PDF header)</span>
+                  </Label>
+                  <Button
+                    type="button" variant="ghost" size="sm"
+                    onClick={() => setShowBranding((v) => !v)}
+                  >
+                    {showBranding ? <ChevronUp className="w-4 h-4 mr-1" /> : <ChevronDown className="w-4 h-4 mr-1" />}
+                    {showBranding ? "Collapse" : "Configure"}
+                  </Button>
+                </div>
+
+                {showBranding && (() => {
+                  const hc = formData.report_header_config || DEFAULT_HEADER_CONFIG;
+                  const setHc = (patch) => setFormData((prev) => ({
+                    ...prev,
+                    report_header_config: { ...(prev.report_header_config || DEFAULT_HEADER_CONFIG), ...patch },
+                  }));
+                  const addrLines = hc.org_address?.length > 0 ? hc.org_address : [""];
+                  return (
+                    <div className="space-y-3 bg-muted/50 p-3 rounded-lg">
+                      {/* Logo upload */}
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Organisation Logo</Label>
+                        <div className="flex items-center gap-3">
+                          {hc.org_logo_b64 ? (
+                            <div className="relative">
+                              <img src={hc.org_logo_b64} alt="Logo" className="h-10 object-contain border rounded bg-white p-1" />
+                              <button
+                                type="button"
+                                onClick={() => setHc({ org_logo_b64: "" })}
+                                className="absolute -top-1.5 -right-1.5 bg-destructive text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px]"
+                              >×</button>
+                            </div>
+                          ) : (
+                            <div className="h-10 w-20 border rounded bg-muted flex items-center justify-center text-xs text-muted-foreground">No logo</div>
+                          )}
+                          <label className="cursor-pointer">
+                            <span className="text-xs text-primary underline">Upload image</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                const reader = new FileReader();
+                                reader.onload = (ev) => setHc({ org_logo_b64: ev.target.result });
+                                reader.readAsDataURL(file);
+                              }}
+                            />
+                          </label>
+                          <span className="text-xs text-muted-foreground">PNG/JPG, will appear in PDF header left and as watermark</span>
+                        </div>
+                      </div>
+
+                      {/* Org name + website */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <Label className="text-xs">Organisation Name</Label>
+                          <Input
+                            value={hc.org_name || ""}
+                            onChange={(e) => setHc({ org_name: e.target.value })}
+                            placeholder="e.g., Brix Engineering Pte Ltd"
+                            className="h-7 text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Website (footer left)</Label>
+                          <Input
+                            value={hc.org_website || ""}
+                            onChange={(e) => setHc({ org_website: e.target.value })}
+                            placeholder="e.g., www.brixengg.com"
+                            className="h-7 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Address lines */}
+                      <div className="space-y-1">
+                        <Label className="text-xs">Address Lines</Label>
+                        {addrLines.map((line, i) => (
+                          <div key={i} className="flex gap-1.5 items-center">
+                            <Input
+                              value={line}
+                              onChange={(e) => {
+                                const updated = [...addrLines];
+                                updated[i] = e.target.value;
+                                setHc({ org_address: updated });
+                              }}
+                              placeholder={`Address line ${i + 1}`}
+                              className="h-7 text-xs flex-1"
+                            />
+                            {addrLines.length > 1 && (
+                              <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0"
+                                onClick={() => setHc({ org_address: addrLines.filter((_, j) => j !== i) })}>
+                                <X className="w-3 h-3" />
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                        <Button type="button" variant="ghost" size="sm" className="h-6 text-xs"
+                          onClick={() => setHc({ org_address: [...addrLines, ""] })}>
+                          <Plus className="w-3 h-3 mr-1" /> Add line
+                        </Button>
+                      </div>
+
+                      {/* Contact line */}
+                      <div className="space-y-1">
+                        <Label className="text-xs">Contact / Email Line</Label>
+                        <Input
+                          value={hc.org_contact || ""}
+                          onChange={(e) => setHc({ org_contact: e.target.value })}
+                          placeholder="e.g., sales@brixengg.com, www.brixengg.com"
+                          className="h-7 text-xs"
+                        />
+                      </div>
+
+                    </div>
+                  );
+                })()}
+              </div>
+              )}
 
               {/* QC Report Template Editor */}
               {formData.has_qc_report && (
@@ -625,7 +775,7 @@ export default function ProductTypesPage() {
 
                 {showReportTemplate && formData.report_template && (
                   <div className="space-y-3 bg-muted/50 p-3 rounded-lg">
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <Label className="text-xs">Report Title</Label>
                         <Input
@@ -634,17 +784,6 @@ export default function ProductTypesPage() {
                             setFormData({ ...formData, report_template: { ...formData.report_template, title: e.target.value } })
                           }
                           placeholder="e.g., Water Analyser Inspection Report"
-                          className="h-8 text-sm"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs">Company Name</Label>
-                        <Input
-                          value={formData.report_template.company || ""}
-                          onChange={(e) =>
-                            setFormData({ ...formData, report_template: { ...formData.report_template, company: e.target.value } })
-                          }
-                          placeholder="e.g., AXIS SOLUTIONS LIMITED"
                           className="h-8 text-sm"
                         />
                       </div>
@@ -662,57 +801,79 @@ export default function ProductTypesPage() {
                     </div>
 
                     {/* General Details Fields */}
-                    <div className="border rounded p-2 bg-background space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-xs font-semibold">General Details Fields</Label>
-                        <span className="text-xs text-muted-foreground">Filled by engineer when creating the report</span>
-                      </div>
-                      {(formData.report_template.general_detail_fields || []).map((field, fIdx) => (
-                        <div key={fIdx} className="flex items-center gap-2 bg-muted/30 rounded px-2 py-1.5">
-                          <Input
-                            value={field.label}
-                            onChange={(e) => {
-                              const fields = [...formData.report_template.general_detail_fields];
-                              fields[fIdx] = { ...fields[fIdx], label: e.target.value };
-                              setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
-                            }}
-                            placeholder="Field label"
-                            className="h-7 text-xs flex-1"
-                          />
-                          <div className="flex items-center gap-1 shrink-0">
-                            <Switch
-                              checked={Boolean(field.required)}
-                              onCheckedChange={(v) => {
-                                const fields = [...formData.report_template.general_detail_fields];
-                                fields[fIdx] = { ...fields[fIdx], required: v };
-                                setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
-                              }}
-                              className="scale-75 origin-left"
-                            />
-                            <Label className="text-xs text-muted-foreground">Req</Label>
+                    {(() => {
+                      const gdf = formData.report_template.general_detail_fields;
+                      const hasSection = gdf === null || gdf === undefined ? true : gdf.length > 0;
+                      const setGdf = (val) => setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: val } });
+                      if (!hasSection) {
+                        return (
+                          <div className="border rounded p-2 bg-background">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs text-muted-foreground italic">General Details section removed — not shown in PDF</span>
+                              <Button type="button" variant="ghost" size="sm" className="h-6 text-xs"
+                                onClick={() => setGdf(DEFAULT_GENERAL_FIELDS)}>
+                                <Plus className="w-3 h-3 mr-1" /> Restore section
+                              </Button>
+                            </div>
                           </div>
+                        );
+                      }
+                      const fields = gdf || DEFAULT_GENERAL_FIELDS;
+                      return (
+                        <div className="border rounded p-2 bg-background space-y-2">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-semibold">General Details Fields</Label>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs text-muted-foreground">Filled by engineer when creating the report</span>
+                              <Button
+                                type="button" variant="ghost" size="sm" className="h-6 text-xs text-destructive hover:text-destructive"
+                                onClick={() => setGdf([])}
+                              >
+                                <X className="w-3 h-3 mr-1" /> Remove section
+                              </Button>
+                            </div>
+                          </div>
+                          {fields.map((field, fIdx) => (
+                            <div key={fIdx} className="flex items-center gap-2 bg-muted/30 rounded px-2 py-1.5">
+                              <Input
+                                value={field.label}
+                                onChange={(e) => {
+                                  const updated = [...fields];
+                                  updated[fIdx] = { ...updated[fIdx], label: e.target.value };
+                                  setGdf(updated);
+                                }}
+                                placeholder="Field label"
+                                className="h-7 text-xs flex-1"
+                              />
+                              <Input
+                                value={field.default_value || ""}
+                                onChange={(e) => {
+                                  const updated = [...fields];
+                                  updated[fIdx] = { ...updated[fIdx], default_value: e.target.value };
+                                  setGdf(updated);
+                                }}
+                                placeholder="Default value (optional)"
+                                className="h-7 text-xs flex-1"
+                              />
+                              <Button
+                                type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0"
+                                onClick={() => setGdf(fields.filter((_, i) => i !== fIdx))}
+                              >
+                                <X className="w-3 h-3" />
+                              </Button>
+                            </div>
+                          ))}
                           <Button
-                            type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0"
+                            type="button" variant="ghost" size="sm" className="h-6 text-xs"
                             onClick={() => {
-                              const fields = formData.report_template.general_detail_fields.filter((_, i) => i !== fIdx);
-                              setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
+                              setGdf([...fields, { key: `field_${fields.length + 1}`, label: "", default_value: "" }]);
                             }}
                           >
-                            <X className="w-3 h-3" />
+                            <Plus className="w-3 h-3 mr-1" /> Add Field
                           </Button>
                         </div>
-                      ))}
-                      <Button
-                        type="button" variant="ghost" size="sm" className="h-6 text-xs"
-                        onClick={() => {
-                          const fields = [...(formData.report_template.general_detail_fields || [])];
-                          fields.push({ key: `field_${fields.length + 1}`, label: "", required: false });
-                          setFormData({ ...formData, report_template: { ...formData.report_template, general_detail_fields: fields } });
-                        }}
-                      >
-                        <Plus className="w-3 h-3 mr-1" /> Add Field
-                      </Button>
-                    </div>
+                      );
+                    })()}
 
                     {/* Source legend */}
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground border rounded px-2 py-1.5 bg-background">
@@ -874,6 +1035,15 @@ export default function ProductTypesPage() {
                                       className="h-6 text-xs w-14"
                                     />
                                     <span className="text-xs text-muted-foreground">(max 10 × 5)</span>
+                                    <label className="flex items-center gap-1 ml-2 cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={!!row.grid_config?.show_index}
+                                        onChange={(e) => updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, show_index: e.target.checked } })}
+                                        className="w-3 h-3"
+                                      />
+                                      <span className="text-xs text-muted-foreground">Index</span>
+                                    </label>
                                   </div>
 
                                   {/* Grid editor table */}
@@ -882,7 +1052,9 @@ export default function ProductTypesPage() {
                                       <table className="text-xs border-collapse w-full">
                                         <thead>
                                           <tr className="bg-muted/60">
-                                            <th className="border-r border-b px-2 py-1 text-left font-medium w-32 text-muted-foreground">Row Label</th>
+                                            {row.grid_config.show_index && (
+                                              <th className="border-r border-b px-2 py-1 w-8 text-center text-muted-foreground font-medium">#</th>
+                                            )}
                                             {(row.grid_config.col_headers || []).map((hdr, cIdx) => (
                                               <th key={cIdx} className="border-r border-b px-1 py-1">
                                                 <Input
@@ -902,18 +1074,9 @@ export default function ProductTypesPage() {
                                         <tbody>
                                           {(row.grid_config.rows || []).map((gridRow, rI) => (
                                             <tr key={rI} className={rI % 2 === 1 ? "bg-muted/20" : ""}>
-                                              <td className="border-r border-b px-1 py-1">
-                                                <Input
-                                                  value={gridRow.label || ""}
-                                                  onChange={(e) => {
-                                                    const rows = [...row.grid_config.rows];
-                                                    rows[rI] = { ...rows[rI], label: e.target.value };
-                                                    updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
-                                                  }}
-                                                  placeholder={`Row ${rI + 1}`}
-                                                  className="h-6 text-xs border-0 bg-transparent p-0 min-w-[100px]"
-                                                />
-                                              </td>
+                                              {row.grid_config.show_index && (
+                                                <td className="border-r border-b px-2 py-1 text-center text-muted-foreground w-8 align-top">{rI + 1}</td>
+                                              )}
                                               {(gridRow.defaults || []).map((defVal, cI) => (
                                                 <td key={cI} className="border-r border-b px-1 py-1">
                                                   <Input
@@ -928,6 +1091,18 @@ export default function ProductTypesPage() {
                                                     placeholder="default…"
                                                     className="h-6 text-xs border-0 bg-transparent p-0 min-w-[60px]"
                                                   />
+                                                  <Input
+                                                    value={gridRow.extraction_keys?.[cI] || ""}
+                                                    onChange={(e) => {
+                                                      const rows = [...row.grid_config.rows];
+                                                      const extraction_keys = [...(rows[rI].extraction_keys || Array((rows[rI].defaults || []).length).fill(""))];
+                                                      extraction_keys[cI] = e.target.value;
+                                                      rows[rI] = { ...rows[rI], extraction_keys };
+                                                      updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
+                                                    }}
+                                                    placeholder="AI key…"
+                                                    className="h-5 text-[10px] border-0 bg-transparent p-0 min-w-[60px] text-blue-500 placeholder:text-blue-300"
+                                                  />
                                                 </td>
                                               ))}
                                             </tr>
@@ -936,29 +1111,17 @@ export default function ProductTypesPage() {
                                       </table>
                                     </div>
                                   )}
-                                  <p className="text-xs text-muted-foreground">Pre-fill default values in the grid. Empty cells → QC engineer fills at report time.</p>
+                                  <p className="text-xs text-muted-foreground">Top input = default value. <span className="text-blue-500">Blue input</span> = AI extraction key from <code>detected_values</code> (overrides default when extracted).</p>
                                 </div>
                               ) : (row.source || "step_result") === "step_result" ? (
-                                <>
-                                  {row.observationType === "text" && (
-                                    <div className="flex items-center gap-1">
-                                      <Label className="text-xs text-muted-foreground">Separator</Label>
-                                      <Input
-                                        value={row.separator !== undefined ? row.separator : ", "}
-                                        onChange={(e) => updateRow(sIdx, rIdx, { separator: e.target.value })}
-                                        className="h-6 text-xs w-14"
-                                      />
-                                    </div>
-                                  )}
-                                  <div className="flex items-center gap-1.5">
-                                    <Switch
-                                      checked={Boolean(row.required)}
-                                      onCheckedChange={(v) => updateRow(sIdx, rIdx, { required: v })}
-                                      className="scale-75 origin-left"
-                                    />
-                                    <Label className="text-xs text-muted-foreground">Required (must map a step)</Label>
-                                  </div>
-                                </>
+                                <div className="flex items-center gap-1.5">
+                                  <Switch
+                                    checked={Boolean(row.required)}
+                                    onCheckedChange={(v) => updateRow(sIdx, rIdx, { required: v })}
+                                    className="scale-75 origin-left"
+                                  />
+                                  <Label className="text-xs text-muted-foreground">Required (must map a step)</Label>
+                                </div>
                               ) : (row.source || "step_result") === "session_field" ? (
                                 <span className="text-xs text-muted-foreground italic">
                                   Mapped to a test input field when adding a product
@@ -974,17 +1137,6 @@ export default function ProductTypesPage() {
                                   />
                                 </div>
                               ) : null}
-                              {row.observationType !== "grid" && (
-                                <div className="flex items-center gap-1.5">
-                                  <Label className="text-xs text-muted-foreground whitespace-nowrap">Required value</Label>
-                                  <Input
-                                    value={row.required_value || ""}
-                                    onChange={(e) => updateRow(sIdx, rIdx, { required_value: e.target.value })}
-                                    placeholder="Leave empty for manual entry"
-                                    className="h-6 text-xs w-48"
-                                  />
-                                </div>
-                              )}
                             </div>
                           </div>
                         ))}
