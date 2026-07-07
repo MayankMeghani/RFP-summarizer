@@ -174,13 +174,13 @@ export default function TesterDashboard() {
               Start New Test
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[500px]">
+          <DialogContent className="sm:max-w-[500px] max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Start New Verification Test</DialogTitle>
               <DialogDescription>Configure the product and parameters for verification</DialogDescription>
             </DialogHeader>
             
-            <div className="space-y-4 py-4">
+            <div className="space-y-4 py-4 min-w-0 w-full">
               <div className="space-y-2">
                 <Label htmlFor="product">Product</Label>
                 <Select
@@ -195,11 +195,11 @@ export default function TesterDashboard() {
                       const Icon = getProductIcon(product.product_type_icon);
                       return (
                         <SelectItem key={product.id} value={product.id}>
-                          <div className="flex items-center gap-2">
-                            <Icon className="w-4 h-4 text-blue-500" />
-                            {product.name}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Icon className="w-4 h-4 text-blue-500 shrink-0" />
+                            <span className="truncate">{product.name}</span>
                             {product.model_name && (
-                              <span className="text-xs text-muted-foreground font-mono">({product.model_name})</span>
+                              <span className="text-xs text-muted-foreground font-mono shrink-0">({product.model_name})</span>
                             )}
                           </div>
                         </SelectItem>
@@ -212,13 +212,13 @@ export default function TesterDashboard() {
               {selectedProduct && selectedProduct.power_options && selectedProduct.power_options.length > 0 && (
                 <div className="space-y-2">
                   <Label>Power Supply <span className="text-destructive text-xs">*</span></Label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {selectedProduct.power_options.map((power) => (
                       <Button
                         key={power}
                         type="button"
                         variant={newTest.power_supply === power ? "default" : "outline"}
-                        className="flex-1"
+                        className="flex-1 min-w-[7rem] text-sm"
                         onClick={() => setNewTest({ ...newTest, power_supply: power })}
                         data-testid={`power-${power.replace(/\s+/g, '-')}`}
                       >
@@ -247,7 +247,7 @@ export default function TesterDashboard() {
                               type="button"
                               variant={newTest.custom_values[field.key] === opt ? "default" : "outline"}
                               size="sm"
-                              className="flex-1"
+                              className="flex-1 min-w-[5rem] text-xs sm:text-sm"
                               onClick={() => setNewTest({
                                 ...newTest,
                                 custom_values: { ...newTest.custom_values, [field.key]: opt }
@@ -291,9 +291,9 @@ export default function TesterDashboard() {
               </div>
             </div>
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowNewTest(false)}>Cancel</Button>
-              <Button onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
+              <Button className="w-full sm:w-auto" onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
                 {creating ? "Creating..." : "Start Verification"}
                 <Play className="w-4 h-4 ml-2" />
               </Button>
