@@ -409,51 +409,6 @@ export default function ProductTypesPage() {
                 </div>
               </div>
 
-              {/* Sensor Config */}
-              <div className="flex items-center justify-between rounded-lg border p-3">
-                <div className="space-y-0.5">
-                  <Label className="flex items-center gap-2">
-                    <Hash className="w-4 h-4 text-blue-500" />
-                    Sensor Count Config
-                  </Label>
-                  <p className="text-xs text-muted-foreground">Enable if products require sensor count selection at test time</p>
-                </div>
-                <Switch
-                  checked={formData.has_sensor_config}
-                  onCheckedChange={(checked) => setFormData({ ...formData, has_sensor_config: checked })}
-                />
-              </div>
-
-              {formData.has_sensor_config && (
-                <div className="space-y-2 pl-1">
-                  <Label>Default Sensor Options</Label>
-                  <div className="flex flex-wrap gap-2 mb-2">
-                    {formData.default_sensor_options.map((sensor) => (
-                      <Badge
-                        key={sensor}
-                        variant="secondary"
-                        className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
-                        onClick={() => removeSensorOption(sensor)}
-                      >
-                        {sensor} sensor{sensor > 1 ? "s" : ""} ×
-                      </Badge>
-                    ))}
-                  </div>
-                  <div className="flex gap-2">
-                    <Input
-                      type="number"
-                      min="1"
-                      placeholder="Add sensor count"
-                      value={newSensor}
-                      onChange={(e) => setNewSensor(e.target.value)}
-                      className="w-32"
-                      onKeyDown={(e) => e.key === "Enter" && addSensorOption()}
-                    />
-                    <Button type="button" variant="outline" size="sm" onClick={addSensorOption}>Add</Button>
-                  </div>
-                </div>
-              )}
-
               {/* Power Config */}
               <div className="flex items-center justify-between rounded-lg border p-3">
                 <div className="space-y-0.5">
@@ -513,10 +468,10 @@ export default function ProductTypesPage() {
                       <div key={idx} className="flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium truncate">{field.label}</p>
-                          <p className="text-xs text-muted-foreground font-mono">
-                            {field.key} · {field.type}
-                            {field.type === "select" && field.options?.length ? ` (${field.options.length} options)` : ""}
-                            {field.required ? " · required" : ""}
+                          <p className="text-xs text-muted-foreground font-mono flex items-center gap-1.5 flex-wrap">
+                            <span>{field.key} · {field.type}</span>
+                            {field.type === "select" && field.options?.length ? <span>({field.options.length} options)</span> : null}
+                            {field.required ? <span>· required</span> : null}
                           </p>
                         </div>
                         <Button
@@ -569,7 +524,7 @@ export default function ProductTypesPage() {
                   )}
                   {newField.type === "select" && (
                     <div className="space-y-1 col-span-2">
-                      <Label className="text-xs">Predefined Options</Label>
+                      <Label className="text-xs">Options</Label>
                       {newField.options.length > 0 && (
                         <div className="flex flex-wrap gap-1 mb-1">
                           {newField.options.map((opt) => (
@@ -1160,18 +1115,6 @@ export default function ProductTypesPage() {
                   <p className="text-sm text-muted-foreground mb-3">{type.description}</p>
 
                   <div className="space-y-2">
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground mb-1">Sensors</p>
-                      {type.default_sensor_options && type.default_sensor_options.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {type.default_sensor_options.map((s) => (
-                            <Badge key={s} variant="outline" className="text-xs font-mono">{s}</Badge>
-                          ))}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </div>
                     <div>
                       <p className="text-xs font-medium text-muted-foreground mb-1">Power Options</p>
                       {type.default_power_options && type.default_power_options.length > 0 ? (

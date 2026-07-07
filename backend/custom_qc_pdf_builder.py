@@ -535,11 +535,12 @@ def _build_footer(story, report_data, styles, doc):
 
 # ── Canvas callback: watermark + running footer on every page ─────────────────
 
-def _make_page_footer(website, ref_text, watermark_path=None, watermark_opacity=0.08):
+def _make_page_footer(website, ref_text, watermark_path=None, watermark_opacity=0.08,
+                      serial_number=None, model_name=None):
     """
     Return an onPage callback that:
       1. Draws the Axis logo as a large faint centred background watermark.
-      2. Draws the 3-column footer: website | ref | Page N.
+      2. Draws the 3-column footer: website | {serial}/{model}/{page} | Page N.
     """
     from reportlab.lib.utils import ImageReader
 
@@ -579,7 +580,11 @@ def _make_page_footer(website, ref_text, watermark_path=None, watermark_opacity=
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(colors.HexColor('#555555'))
         canvas.drawString(MARGIN, y, website)
-        canvas.drawCentredString(w / 2, y, ref_text)
+        if serial_number or model_name:
+            center = f"{serial_number or ''}/{model_name or ''}/{doc.page}"
+        else:
+            center = ref_text
+        canvas.drawCentredString(w / 2, y, center)
         canvas.drawRightString(w - MARGIN, y, f"Page {doc.page}")
         canvas.setStrokeColor(colors.HexColor('#cccccc'))
         canvas.setLineWidth(0.4)
@@ -597,6 +602,8 @@ def build_custom_qc_report(
     logo_path: str | None = None,
     watermark_path: str | None = None,
     watermark_opacity: float | None = None,
+    serial_number: str | None = None,
+    model_name: str | None = None,
 ) -> bytes:
     """Generate a QC Report PDF matching the Axis NGC1 sample report theme.
 
@@ -630,7 +637,8 @@ def build_custom_qc_report(
     website = report_data.get("website", "www.axisindia.in")
 
     buffer = BytesIO()
-    on_page = _make_page_footer(website, ref_text, WATERMARK_PATH, WATERMARK_OPACITY)
+    on_page = _make_page_footer(website, ref_text, WATERMARK_PATH, WATERMARK_OPACITY,
+                                serial_number=serial_number, model_name=model_name)
 
     doc = SimpleDocTemplate(
         buffer,

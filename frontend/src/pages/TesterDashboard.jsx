@@ -144,7 +144,14 @@ export default function TesterDashboard() {
 
   const selectedProduct = products.find(p => p.id === newTest.product_id);
   const selectedProductType = productTypes.find(t => t.id === selectedProduct?.product_type_id);
-  const testInputFields = selectedProductType?.default_test_input_fields || [];
+  const fieldOptionConfig = selectedProduct?.field_option_config || {};
+  // For select fields: use only the options configured for this product (if any); fall back to all options
+  const testInputFields = (selectedProductType?.default_test_input_fields || []).map(f => {
+    if (f.type === "select" && fieldOptionConfig[f.key]?.length > 0) {
+      return { ...f, options: fieldOptionConfig[f.key] };
+    }
+    return f;
+  });
   const inProgressTests = myTests.filter(t => t.status === "in_progress");
   const completedTests = myTests.filter(t => t.status !== "in_progress");
 
@@ -196,6 +203,9 @@ export default function TesterDashboard() {
                           <div className="flex items-center gap-2">
                             <Icon className="w-4 h-4 text-blue-500" />
                             {product.name}
+                            {product.model_name && (
+                              <span className="text-xs text-muted-foreground font-mono">({product.model_name})</span>
+                            )}
                           </div>
                         </SelectItem>
                       );

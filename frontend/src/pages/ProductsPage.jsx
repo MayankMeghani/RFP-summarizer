@@ -58,11 +58,13 @@ export default function ProductsPage() {
 
   const [formData, setFormData] = useState({
     name: "",
+    model_name: "",
     description: "",
     product_type_id: "",
     sensor_options: null,
     power_options: null,
     test_input_fields: [],
+    field_option_config: {},
     tolerance_config: { ...defaultTolerance },
     qc_session_mappings: {},
   });
@@ -100,11 +102,13 @@ export default function ProductsPage() {
       setEditingProduct(product);
       setFormData({
         name: product.name,
+        model_name: product.model_name || "",
         description: product.description,
         product_type_id: product.product_type_id || "",
         sensor_options: product.sensor_options || null,
         power_options: product.power_options || null,
         test_input_fields: product.test_input_fields || [],
+        field_option_config: product.field_option_config || {},
         tolerance_config: product.tolerance_config || { ...defaultTolerance },
         qc_session_mappings: product.qc_session_mappings || {},
       });
@@ -113,11 +117,13 @@ export default function ProductsPage() {
       const defaultType = productTypes[0];
       setFormData({
         name: "",
+        model_name: "",
         description: "",
         product_type_id: defaultType?.id || "",
         sensor_options: defaultType?.default_sensor_options || null,
         power_options: defaultType?.default_power_options || null,
         test_input_fields: defaultType?.default_test_input_fields || [],
+        field_option_config: buildDefaultFieldOptionConfig(defaultType),
         tolerance_config: { ...defaultTolerance },
         qc_session_mappings: {},
       });
@@ -125,6 +131,16 @@ export default function ProductsPage() {
     setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
     setNewFieldOption("");
     setShowDialog(true);
+  };
+
+  const buildDefaultFieldOptionConfig = (type) => {
+    const config = {};
+    for (const f of (type?.default_test_input_fields || [])) {
+      if (f.type === "select" && f.options?.length > 0) {
+        config[f.key] = [...f.options];
+      }
+    }
+    return config;
   };
 
   const handleProductTypeChange = (typeId) => {
@@ -135,6 +151,7 @@ export default function ProductsPage() {
       sensor_options: selectedType?.default_sensor_options || null,
       power_options: selectedType?.default_power_options || null,
       test_input_fields: selectedType?.default_test_input_fields || [],
+      field_option_config: buildDefaultFieldOptionConfig(selectedType),
       qc_session_mappings: {},
     });
   };
@@ -281,6 +298,20 @@ export default function ProductsPage() {
               </div>
 
               <div className="space-y-2">
+                <Label htmlFor="model-name">
+                  Model Name
+                  <span className="text-xs text-muted-foreground font-normal ml-2">Used in QC report footer</span>
+                </Label>
+                <Input
+                  id="model-name"
+                  placeholder="e.g., SGP1"
+                  value={formData.model_name}
+                  onChange={(e) => setFormData({ ...formData, model_name: e.target.value })}
+                  className="font-mono"
+                />
+              </div>
+
+              <div className="space-y-2">
                 <Label htmlFor="description">Description</Label>
                 <Textarea
                   id="description"
@@ -334,6 +365,48 @@ export default function ProductsPage() {
                 </div>
               )}
             </div>
+
+            {/* Select field option config — pick which options apply to this product */}
+            {(() => {
+              const selectFields = (selectedType?.default_test_input_fields || []).filter(
+                f => f.type === "select" && f.options?.length > 0
+              );
+              if (selectFields.length === 0) return null;
+              return (
+                <div className="space-y-3 border-t pt-4">
+                  {selectFields.map((field) => {
+                    const allowed = (formData.field_option_config || {})[field.key] || [];
+                    const toggle = (opt) => {
+                      const next = allowed.includes(opt)
+                        ? allowed.filter(o => o !== opt)
+                        : [...allowed, opt];
+                      setFormData(prev => ({
+                        ...prev,
+                        field_option_config: { ...(prev.field_option_config || {}), [field.key]: next }
+                      }));
+                    };
+                    return (
+                      <div key={field.key} className="space-y-2">
+                        <Label>{field.label}</Label>
+                        <div className="flex gap-2 flex-wrap">
+                          {field.options.map((opt) => (
+                            <Button
+                              key={opt}
+                              type="button"
+                              variant={allowed.includes(opt) ? "default" : "outline"}
+                              size="sm"
+                              onClick={() => toggle(opt)}
+                            >
+                              {opt}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {/* QC Session Field Mappings */}
             {(() => {
@@ -471,7 +544,6 @@ export default function ProductsPage() {
                 <TableRow>
                   <TableHead>Product</TableHead>
                   <TableHead>Type</TableHead>
-                  <TableHead>Sensors</TableHead>
                   <TableHead>Power Options</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -495,17 +567,6 @@ export default function ProductsPage() {
                           <IconComp className="w-3 h-3" />
                           {product.product_type_name || product.product_type?.replace("_", " ")}
                         </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {product.sensor_options && product.sensor_options.length > 0 ? (
-                          <div className="flex gap-1">
-                            {product.sensor_options.map((s) => (
-                              <Badge key={s} variant="secondary" className="font-mono">{s}</Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground text-sm">—</span>
-                        )}
                       </TableCell>
                       <TableCell>
                         {product.power_options && product.power_options.length > 0 ? (

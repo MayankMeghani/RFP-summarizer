@@ -92,7 +92,7 @@ CV_TASK_TEMPLATES = {
 class TestInputField(BaseModel):
     key: str            # machine key used in custom_values dict
     label: str          # display label shown to QC engineer
-    type: str = "text"  # "text", "number", or "select"
+    type: str = "text"  # "text", "number", "select"
     required: bool = True
     placeholder: Optional[str] = None
     options: Optional[List[str]] = None  # predefined choices for "select" type
@@ -162,11 +162,13 @@ class ProductTypeResponse(BaseModel):
 class ProductCreate(BaseModel):
     name: str
     description: str
+    model_name: Optional[str] = None  # short product identifier used in QC report footer
     product_type_id: str  # Reference to ProductType
     product_type: str = ""  # Will be populated from ProductType
     sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
+    field_option_config: Optional[Dict[str, List[str]]] = None  # field_key → allowed options for this product
     tolerance_config: Optional[Dict[str, Any]] = None
     qc_session_mappings: Optional[Dict[str, str]] = None  # row_id → session field key
 
@@ -175,6 +177,7 @@ class ProductResponse(BaseModel):
     id: str
     name: str
     description: str
+    model_name: Optional[str] = None
     product_type_id: str
     product_type: str
     product_type_name: Optional[str] = None
@@ -182,6 +185,7 @@ class ProductResponse(BaseModel):
     sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
+    field_option_config: Optional[Dict[str, List[str]]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
     qc_session_mappings: Optional[Dict[str, str]] = None
     created_at: Optional[str] = None

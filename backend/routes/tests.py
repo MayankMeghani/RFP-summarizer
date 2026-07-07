@@ -52,13 +52,17 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
     if not steps:
         raise HTTPException(status_code=400, detail="Cannot start a test session: this product has no verification steps configured.")
 
-    # Guard: ensure required test_input_fields are provided in custom_values
-    required_input_fields = [f for f in (product.get("test_input_fields") or []) if f.get("required")]
+    merged_custom_values = dict(session.custom_values or {})
+
+    # Guard: ensure required test_input_fields are provided
+    required_input_fields = [
+        f for f in (product.get("test_input_fields") or [])
+        if f.get("required")
+    ]
     if required_input_fields:
-        custom_vals = session.custom_values or {}
         missing_fields = [
             f["label"] for f in required_input_fields
-            if not custom_vals.get(f["key"]) and custom_vals.get(f["key"]) != 0
+            if not merged_custom_values.get(f["key"]) and merged_custom_values.get(f["key"]) != 0
         ]
         if missing_fields:
             raise HTTPException(
@@ -94,7 +98,7 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
         "sensor_count": session.sensor_count,
         "power_supply": session.power_supply,
         "serial_number": session.serial_number,
-        "custom_values": session.custom_values or {},
+        "custom_values": merged_custom_values,
         "status": "in_progress",
         "current_step": 1,
         "total_steps": len(steps),
