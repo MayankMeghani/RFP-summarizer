@@ -51,7 +51,6 @@ export default function TesterDashboard() {
   
   const [newTest, setNewTest] = useState({
     product_id: "",
-    sensor_count: null,
     power_supply: null,
     serial_number: "",
     custom_values: {}
@@ -89,10 +88,6 @@ export default function TesterDashboard() {
     }
     if (!newTest.serial_number?.trim()) {
       toast.error("Serial number is required");
-      return;
-    }
-    if (selectedProduct?.sensor_options?.length > 0 && !newTest.sensor_count) {
-      toast.error("Please select number of sensors");
       return;
     }
     if (selectedProduct?.power_options?.length > 0 && !newTest.power_supply) {
@@ -213,27 +208,6 @@ export default function TesterDashboard() {
                   </SelectContent>
                 </Select>
               </div>
-
-              {selectedProduct && selectedProduct.sensor_options && selectedProduct.sensor_options.length > 0 && (
-                <div className="space-y-2">
-                  <Label>Number of Sensors <span className="text-destructive text-xs">*</span></Label>
-                  <div className="flex gap-2">
-                    {selectedProduct.sensor_options.map((count) => (
-                      <Button
-                        key={count}
-                        type="button"
-                        variant={newTest.sensor_count === count ? "default" : "outline"}
-                        className="flex-1"
-                        onClick={() => setNewTest({ ...newTest, sensor_count: count })}
-                        data-testid={`sensor-count-${count}`}
-                      >
-                        <Hash className="w-4 h-4 mr-1" />
-                        {count}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {selectedProduct && selectedProduct.power_options && selectedProduct.power_options.length > 0 && (
                 <div className="space-y-2">
@@ -392,9 +366,8 @@ export default function TesterDashboard() {
                     <div>
                       <p className="font-medium">{test.product_name}</p>
                       <p className="text-sm text-muted-foreground">
-                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span> •
-                        {test.sensor_count} Sensor{test.sensor_count > 1 ? "s" : ""} •
-                        {test.power_supply}
+                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span>
+                        {test.power_supply && <> • {test.power_supply}</>}
                       </p>
                     </div>
                   </div>

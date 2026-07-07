@@ -61,7 +61,6 @@ export default function ProductsPage() {
     model_name: "",
     description: "",
     product_type_id: "",
-    sensor_options: null,
     power_options: null,
     test_input_fields: [],
     field_option_config: {},
@@ -105,7 +104,6 @@ export default function ProductsPage() {
         model_name: product.model_name || "",
         description: product.description,
         product_type_id: product.product_type_id || "",
-        sensor_options: product.sensor_options || null,
         power_options: product.power_options || null,
         test_input_fields: product.test_input_fields || [],
         field_option_config: product.field_option_config || {},
@@ -120,7 +118,6 @@ export default function ProductsPage() {
         model_name: "",
         description: "",
         product_type_id: defaultType?.id || "",
-        sensor_options: defaultType?.default_sensor_options || null,
         power_options: defaultType?.default_power_options || null,
         test_input_fields: defaultType?.default_test_input_fields || [],
         field_option_config: buildDefaultFieldOptionConfig(defaultType),
@@ -148,7 +145,6 @@ export default function ProductsPage() {
     setFormData({
       ...formData,
       product_type_id: typeId,
-      sensor_options: selectedType?.default_sensor_options || null,
       power_options: selectedType?.default_power_options || null,
       test_input_fields: selectedType?.default_test_input_fields || [],
       field_option_config: buildDefaultFieldOptionConfig(selectedType),
@@ -193,17 +189,6 @@ export default function ProductsPage() {
       fetchData();
     } catch (error) {
       toast.error("Failed to delete product");
-    }
-  };
-
-  const toggleSensorOption = (sensor) => {
-    const current = formData.sensor_options || [];
-    if (current.includes(sensor)) {
-      if (current.length > 1) {
-        setFormData({ ...formData, sensor_options: current.filter(s => s !== sensor) });
-      }
-    } else {
-      setFormData({ ...formData, sensor_options: [...current, sensor].sort((a, b) => a - b) });
     }
   };
 
@@ -323,27 +308,6 @@ export default function ProductsPage() {
                 />
               </div>
 
-              {selectedType && selectedType.default_sensor_options && selectedType.default_sensor_options.length > 0 && (
-                <div className="space-y-2">
-                  <Label>Sensor Count Options</Label>
-                  <div className="flex gap-2 flex-wrap">
-                    {selectedType.default_sensor_options.map((sensor) => (
-                      <Button
-                        key={sensor}
-                        type="button"
-                        variant={(formData.sensor_options || []).includes(sensor) ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => toggleSensorOption(sensor)}
-                        data-testid={`sensor-option-${sensor}`}
-                      >
-                        <Hash className="w-4 h-4 mr-1" />
-                        {sensor}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {selectedType && selectedType.default_power_options && selectedType.default_power_options.length > 0 && (
                 <div className="space-y-2">
                   <Label>Power Supply Options</Label>
@@ -417,7 +381,6 @@ export default function ProductsPage() {
               const builtinFields = [
                 { key: "serial_number", label: "Serial No. (session)" },
                 { key: "tester_name", label: "Tester / Engineer Name" },
-                ...(selectedType?.default_sensor_options?.length ? [{ key: "sensor_count", label: "Sensor Count / Config" }] : []),
                 ...(selectedType?.default_power_options?.length ? [{ key: "power_supply", label: "Power Supply" }] : []),
               ];
               return (

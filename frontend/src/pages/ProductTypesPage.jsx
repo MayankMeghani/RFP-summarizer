@@ -133,9 +133,7 @@ export default function ProductTypesPage() {
     code: "",
     description: "",
     icon: "droplets",
-    has_sensor_config: false,
     has_power_config: false,
-    default_sensor_options: [1, 2, 3],
     default_power_options: ["24V DC", "230V AC"],
     default_test_input_fields: [],
     default_phases: ["phase_1", "phase_2", "phase_3"],
@@ -145,7 +143,6 @@ export default function ProductTypesPage() {
   const [showReportTemplate, setShowReportTemplate] = useState(false);
   const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
   const [newFieldOption, setNewFieldOption] = useState("");
-  const [newSensor, setNewSensor] = useState("");
   const [newPower, setNewPower] = useState("");
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -173,10 +170,8 @@ export default function ProductTypesPage() {
         code: type.code,
         description: type.description,
         icon: type.icon,
-        has_sensor_config: !!(type.default_sensor_options && type.default_sensor_options.length > 0),
         has_power_config: !!(type.default_power_options && type.default_power_options.length > 0),
         has_qc_report: !!type.report_template,
-        default_sensor_options: type.default_sensor_options || [1, 2, 3],
         default_power_options: type.default_power_options || ["24V DC", "230V AC"],
         default_test_input_fields: type.default_test_input_fields || [],
         default_phases: type.default_phases,
@@ -192,10 +187,8 @@ export default function ProductTypesPage() {
         code: "",
         description: "",
         icon: "droplets",
-        has_sensor_config: false,
         has_power_config: false,
         has_qc_report: false,
-        default_sensor_options: [1, 2, 3],
         default_power_options: ["24V DC", "230V AC"],
         default_test_input_fields: [],
         default_phases: ["phase_1", "phase_2", "phase_3"],
@@ -235,8 +228,7 @@ export default function ProductTypesPage() {
 
     setSubmitting(true);
     try {
-      const { has_sensor_config, has_power_config, has_qc_report, ...payload } = formData;
-      if (!has_sensor_config) payload.default_sensor_options = null;
+      const { has_power_config, has_qc_report, ...payload } = formData;
       if (!has_power_config) payload.default_power_options = null;
       if (!has_qc_report) payload.report_template = null;
       if (editingType) {
@@ -263,20 +255,6 @@ export default function ProductTypesPage() {
       fetchProductTypes();
     } catch (error) {
       toast.error(error.response?.data?.detail || "Failed to delete");
-    }
-  };
-
-  const addSensorOption = () => {
-    const num = parseInt(newSensor);
-    if (!isNaN(num) && num > 0 && !formData.default_sensor_options.includes(num)) {
-      setFormData({ ...formData, default_sensor_options: [...formData.default_sensor_options, num].sort((a, b) => a - b) });
-      setNewSensor("");
-    }
-  };
-
-  const removeSensorOption = (sensor) => {
-    if (formData.default_sensor_options.length > 1) {
-      setFormData({ ...formData, default_sensor_options: formData.default_sensor_options.filter(s => s !== sensor) });
     }
   };
 
@@ -338,7 +316,7 @@ export default function ProductTypesPage() {
             <DialogHeader>
               <DialogTitle>{editingType ? "Edit Product Type" : "Add New Product Type"}</DialogTitle>
               <DialogDescription>
-                Define a product category with sensor, power, test input fields, and QC report template
+                Define a product category with power, test input fields, and QC report template
               </DialogDescription>
             </DialogHeader>
 

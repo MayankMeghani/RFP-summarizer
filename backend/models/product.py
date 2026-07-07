@@ -136,7 +136,6 @@ class ProductTypeCreate(BaseModel):
     description: str
     icon: str = "droplets"  # Icon name for UI
     status: str = "draft"   # "draft" | "active"
-    default_sensor_options: Optional[List[int]] = None
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
@@ -150,7 +149,6 @@ class ProductTypeResponse(BaseModel):
     description: str
     icon: str
     status: str = "draft"
-    default_sensor_options: Optional[List[int]] = None
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[Dict[str, Any]]] = None
     default_phases: List[str]
@@ -165,7 +163,6 @@ class ProductCreate(BaseModel):
     model_name: Optional[str] = None  # short product identifier used in QC report footer
     product_type_id: str  # Reference to ProductType
     product_type: str = ""  # Will be populated from ProductType
-    sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
     field_option_config: Optional[Dict[str, List[str]]] = None  # field_key → allowed options for this product
@@ -182,7 +179,6 @@ class ProductResponse(BaseModel):
     product_type: str
     product_type_name: Optional[str] = None
     product_type_icon: Optional[str] = "droplets"
-    sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
     field_option_config: Optional[Dict[str, List[str]]] = None

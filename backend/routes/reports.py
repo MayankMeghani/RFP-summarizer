@@ -1141,16 +1141,15 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
     report_data = session.get("custom_qc_report")
     if not report_data:
         raise HTTPException(status_code=400, detail="Custom QC report not saved yet. Please prepare and save first.")
-    serial_number = session.get("serial_number") or ""
     product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "model_name": 1})
     model_name = (product or {}).get("model_name") or ""
     try:
         from custom_qc_pdf_builder import build_custom_qc_report
-        pdf_bytes = build_custom_qc_report(report_data, serial_number=serial_number, model_name=model_name)
+        pdf_bytes = build_custom_qc_report(report_data, model_name=model_name)
     except Exception as e:
         logger.error(f"[CustomQC] PDF generation failed for test {test_id[:8]}: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
-    serial = serial_number.replace('/', '-') or test_id[:8]
+    serial = (session.get("serial_number") or test_id[:8]).replace('/', '-')
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

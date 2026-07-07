@@ -95,7 +95,6 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
         "id": str(uuid.uuid4()),
         "product_id": session.product_id,
         "product_name": product["name"],
-        "sensor_count": session.sensor_count,
         "power_supply": session.power_supply,
         "serial_number": session.serial_number,
         "custom_values": merged_custom_values,
@@ -364,19 +363,12 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
             ).to_list(5)
 
             # Add session context so AI knows unit configuration
-            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"sensor_count": 1, "power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
+            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
             step_with_context = {**step}
             if session_ctx:
-                sensor_count = session_ctx.get("sensor_count")
                 power_supply = session_ctx.get("power_supply")
-                step_with_context["_sensor_count"] = sensor_count
                 step_with_context["_power_supply"] = power_supply
                 step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
-                if sensor_count is not None:
-                    step_with_context["_channel_info"] = f"This unit has {sensor_count} sensor channel(s). " + (
-                        "Single channel = chlorine ONLY. Do not require pH or Turbidity." if int(sensor_count) == 1
-                        else f"{sensor_count} channels configured."
-                    )
                 step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
                 custom_values = session_ctx.get("custom_values")
                 if custom_values:
