@@ -199,8 +199,8 @@ def _build_header(story, styles, report_data=None, header_config=None):
     """
     rd = report_data or {}
     tmpl = rd.get("report_template") or {}
-    title = (rd.get("report_title") or tmpl.get("title") or
-             "Water Analyser System Inspection Report")
+    title = (tmpl.get("_report_title_override") or rd.get("report_title") or
+             tmpl.get("title") or "Inspection Report")
     doc_no = rd.get("doc_no") or tmpl.get("doc_no") or ""
     hc = header_config or {}
 

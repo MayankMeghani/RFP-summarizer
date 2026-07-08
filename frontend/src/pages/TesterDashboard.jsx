@@ -150,6 +150,22 @@ export default function TesterDashboard() {
   const inProgressTests = myTests.filter(t => t.status === "in_progress");
   const completedTests = myTests.filter(t => t.status !== "in_progress");
 
+  // Get labelled custom_values entries for a test
+  const getTestTags = (test) => {
+    const product = products.find(p => p.id === test.product_id);
+    const productType = productTypes.find(t => t.id === product?.product_type_id);
+    const fields = productType?.default_test_input_fields || [];
+    const tags = [];
+    if (test.power_supply) tags.push({ label: "Power", value: test.power_supply });
+    const cv = test.custom_values || {};
+    for (const [key, val] of Object.entries(cv)) {
+      if (!val && val !== 0) continue;
+      const field = fields.find(f => f.key === key);
+      tags.push({ label: field?.label || key, value: String(val) });
+    }
+    return tags;
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -247,7 +263,7 @@ export default function TesterDashboard() {
                               type="button"
                               variant={newTest.custom_values[field.key] === opt ? "default" : "outline"}
                               size="sm"
-                              className="flex-1 min-w-[5rem] text-xs sm:text-sm"
+                              className="text-xs sm:text-sm h-auto py-1.5 px-3 whitespace-normal text-left"
                               onClick={() => setNewTest({
                                 ...newTest,
                                 custom_values: { ...newTest.custom_values, [field.key]: opt }
@@ -354,31 +370,37 @@ export default function TesterDashboard() {
               {inProgressTests.map((test) => (
                 <div
                   key={test.id}
-                  className="flex items-center justify-between p-4 rounded-lg border bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                  className="flex items-start justify-between p-4 rounded-lg border bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10 transition-colors"
                   data-testid={`continue-test-${test.id}`}
                 >
-                  <div className="flex items-center gap-4" onClick={() => navigate(`/tester/verify/${test.id}`)}>
-                    <div className="w-12 h-12 rounded-lg bg-amber-500/20 flex items-center justify-center">
-                      <span className="text-xl font-bold font-mono text-amber-600">
-                        {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="font-medium">{test.product_name}</p>
-                      <p className="text-sm text-muted-foreground">
-                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span>
-                        {test.power_supply && <> • {test.power_supply}</>}
-                      </p>
+                  <div className="flex-1 min-w-0 cursor-pointer" onClick={() => navigate(`/tester/verify/${test.id}`)}>
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 shrink-0 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                        <span className="text-base font-bold font-mono text-amber-600">
+                          {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">{test.product_name}</p>
+                        <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
+                        <div className="flex flex-wrap gap-1">
+                          {getTestTags(test).map(({ label, value }) => (
+                            <span key={label} className="inline-flex items-center gap-1 text-xs bg-muted rounded px-1.5 py-0.5">
+                              <span className="text-muted-foreground">{label}:</span>
+                              <span className="font-medium">{value}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4">
-                    <div className="text-right hidden sm:block">
-                      <p className="text-sm font-mono">{test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}/{test.total_steps}</p>
-                      <p className="text-xs text-muted-foreground">steps completed</p>
-                    </div>
+                  <div className="flex flex-col items-end gap-2 shrink-0 ml-2">
+                    <p className="text-xs font-mono text-muted-foreground">
+                      {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}/{test.total_steps} steps
+                    </p>
                     <Button size="sm" onClick={() => navigate(`/tester/verify/${test.id}`)} data-testid={`continue-btn-${test.id}`}>
                       Continue
-                      <ArrowRight className="w-4 h-4 ml-2" />
+                      <ArrowRight className="w-4 h-4 ml-1" />
                     </Button>
                   </div>
                 </div>
@@ -412,25 +434,29 @@ export default function TesterDashboard() {
               {completedTests.slice(0, 5).map((test) => (
                 <div
                   key={test.id}
-                  className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors cursor-pointer"
+                  className="flex items-start justify-between p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors cursor-pointer"
                   onClick={() => navigate(`/tester/verify/${test.id}`)}
                   data-testid={`completed-test-${test.id}`}
                 >
-                  <div className="flex items-center gap-3">
-                    {getStatusIcon(test.status)}
-                    <div>
-                      <p className="font-medium text-sm">{test.product_name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span>
-                      </p>
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="shrink-0 mt-0.5">{getStatusIcon(test.status)}</div>
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm truncate">{test.product_name}</p>
+                      <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
+                      <div className="flex flex-wrap gap-1">
+                        {getTestTags(test).map(({ label, value }) => (
+                          <span key={label} className="inline-flex items-center gap-1 text-xs bg-muted rounded px-1.5 py-0.5">
+                            <span className="text-muted-foreground">{label}:</span>
+                            <span className="font-medium">{value}</span>
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <div className="text-right hidden sm:block">
-                      <p className="text-xs text-muted-foreground">
-                        {new Date(test.started_at).toLocaleDateString()}
-                      </p>
-                    </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
+                    <p className="text-xs text-muted-foreground whitespace-nowrap">
+                      {new Date(test.started_at).toLocaleDateString()}
+                    </p>
                     {getStatusBadge(test.status)}
                   </div>
                 </div>

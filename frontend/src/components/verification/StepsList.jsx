@@ -7,7 +7,7 @@ export const StepsList = ({ stepResults, steps, activeStep, onSelectStep }) => {
     <Card className="lg:col-span-1" data-testid="steps-list">
       <CardHeader>
         <CardTitle className="text-base">Verification Steps</CardTitle>
-        <CardDescription>15-step quality check</CardDescription>
+        <CardDescription>{stepResults.length}-step quality check</CardDescription>
       </CardHeader>
       <CardContent className="p-0">
         <ScrollArea className="h-[500px]">

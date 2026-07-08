@@ -626,7 +626,7 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
     report_title = None
     session_field_mappings = {}
     report_header_config = None
-    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1})
+    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1, "name": 1, "model_name": 1})
     if product and product.get("product_type_id"):
         session_field_mappings = product.get("qc_session_mappings") or {}
         product_type = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0})
@@ -634,7 +634,12 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             report_template = product_type.get("report_template")
             report_header_config = product_type.get("report_header_config") or None
             if report_template:
-                report_title = (report_template.get("title") or product_type.get("name", "System Inspection Report"))
+                product_name = (product.get("name") or "").strip()
+                model_name = (product.get("model_name") or "").strip()
+                template_title = (report_template.get("title") or "Inspection Report").strip()
+                prefix_parts = [p for p in [model_name, product_name] if p]
+                prefix = " ".join(prefix_parts)
+                report_title = f"{prefix} - {template_title}" if prefix else template_title
 
     # Auto-fill known keys from session data
     _AUTO_FILL = {
@@ -1147,7 +1152,7 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
     # Fetch product → model_name and product_type → report_header_config + live report_template
     product = await db.products.find_one(
         {"id": session.get("product_id")},
-        {"_id": 0, "model_name": 1, "product_type_id": 1}
+        {"_id": 0, "name": 1, "model_name": 1, "product_type_id": 1}
     )
     model_name = (product or {}).get("model_name") or ""
     header_config = None
@@ -1157,15 +1162,20 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
             {"_id": 0, "report_header_config": 1, "report_template": 1}
         )
         header_config = (pt or {}).get("report_header_config") or None
-        # Always apply the current template's general_detail_fields so that
-        # removing the section in the template editor is reflected immediately.
         live_template = (pt or {}).get("report_template") or {}
+        saved_rt = report_data.get("report_template") or {}
+        merged_rt = {**saved_rt}
+        # Always apply live general_detail_fields
         if "general_detail_fields" in live_template:
-            saved_rt = report_data.get("report_template") or {}
-            report_data = {
-                **report_data,
-                "report_template": {**saved_rt, "general_detail_fields": live_template["general_detail_fields"]},
-            }
+            merged_rt["general_detail_fields"] = live_template["general_detail_fields"]
+        # Always rebuild title from current product name + model name
+        product_name = (product.get("name") or "").strip()
+        product_model = (product.get("model_name") or "").strip()
+        template_title = (live_template.get("title") or saved_rt.get("title") or "Inspection Report").strip()
+        prefix_parts = [p for p in [product_model, product_name] if p]
+        prefix = " ".join(prefix_parts)
+        merged_rt["_report_title_override"] = f"{prefix} - {template_title}" if prefix else template_title
+        report_data = {**report_data, "report_template": merged_rt}
 
     try:
         from custom_qc_pdf_builder import build_custom_qc_report

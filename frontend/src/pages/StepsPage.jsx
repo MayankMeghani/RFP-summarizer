@@ -284,7 +284,7 @@ export default function StepsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Verification Steps</h2>
-          <p className="text-muted-foreground">Configure the 15-step verification process</p>
+          <p className="text-muted-foreground">Configure the {steps.length}-step verification process</p>
         </div>
 
         <div className="flex items-center gap-3">

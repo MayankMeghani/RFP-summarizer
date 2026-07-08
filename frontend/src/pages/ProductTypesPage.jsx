@@ -775,17 +775,6 @@ export default function ProductTypesPage() {
                   <div className="space-y-3 bg-muted/50 p-3 rounded-lg">
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <Label className="text-xs">Report Title</Label>
-                        <Input
-                          value={formData.report_template.title || ""}
-                          onChange={(e) =>
-                            setFormData({ ...formData, report_template: { ...formData.report_template, title: e.target.value } })
-                          }
-                          placeholder="e.g., Water Analyser Inspection Report"
-                          className="h-8 text-sm"
-                        />
-                      </div>
-                      <div className="space-y-1">
                         <Label className="text-xs">Doc No.</Label>
                         <Input
                           value={formData.report_template.doc_no || ""}

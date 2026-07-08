@@ -320,25 +320,6 @@ export default function TestReportsPage() {
         </CardContent>
       </Card>
 
-      {/* Report Features Info */}
-      <Card className="bg-blue-500/5 border-blue-500/20">
-        <CardContent className="py-4">
-          <div className="flex items-center gap-6 text-sm">
-            <div className="flex items-center gap-2">
-              <QrCode className="w-4 h-4 text-blue-600" />
-              <span>QR Code Access</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-blue-600" />
-              <span>Digital Signature</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <ImageIcon className="w-4 h-4 text-blue-600" />
-              <span>With/Without Images</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Reports Table */}
       <Card>
@@ -378,9 +359,9 @@ export default function TestReportsPage() {
                       <TableCell>
                         <div>
                           <p className="font-medium">{test.product_name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {test.sensor_count} sensor{test.sensor_count > 1 ? 's' : ''} • {test.power_supply}
-                          </p>
+                          {test.power_supply && (
+                            <p className="text-xs text-muted-foreground">{test.power_supply}</p>
+                          )}
                         </div>
                       </TableCell>
                       <TableCell>{test.tester_name}</TableCell>
