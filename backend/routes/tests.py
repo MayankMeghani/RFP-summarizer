@@ -54,6 +54,18 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
 
     merged_custom_values = dict(session.custom_values or {})
 
+    # Filter out conditional steps whose condition isn't met by the provided custom_values or power_supply
+    custom_vals = {**merged_custom_values}
+    if session.power_supply:
+        custom_vals["power_supply"] = session.power_supply
+    steps = [
+        s for s in steps
+        if not s.get("step_condition") or not s["step_condition"].get("when_field")
+        or str(custom_vals.get(s["step_condition"]["when_field"], "")) == str(s["step_condition"].get("when_value", ""))
+    ]
+    if not steps:
+        raise HTTPException(status_code=400, detail="No verification steps are applicable for the selected configuration.")
+
     # Guard: ensure required test_input_fields are provided
     required_input_fields = [
         f for f in (product.get("test_input_fields") or [])
@@ -343,8 +355,8 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
 
 async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
     import time as _time
-    RETRY_DELAYS = [2, 5]  # seconds between attempts; len+1 = max attempts
-    max_attempts = len(RETRY_DELAYS) + 1
+    import random as _random
+    max_attempts = 5
     status = "warning"
     ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
     ocr_val_result = None
@@ -376,46 +388,46 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
             logger.warning("[VERIFY][OCR] OCR validation error for '%s' after %.2fs: %s — falling back to AI",
                            step.get("name"), ocr_elapsed, e)
 
+    # Fetch reference images and session context once — unchanged across retries
+    reference_images = await db.step_reference_images.find(
+        {"step_id": step_id}, {"_id": 0}
+    ).to_list(5)
+
+    session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
+    step_with_context = {**step}
+    if session_ctx:
+        power_supply = session_ctx.get("power_supply")
+        step_with_context["_power_supply"] = power_supply
+        step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
+        step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
+        custom_values = session_ctx.get("custom_values")
+        if custom_values:
+            step_with_context["_custom_values"] = custom_values
+
+    if tolerance_config:
+        step_with_context["_tolerance_config"] = tolerance_config
+
+    # Resolve conditional expected values based on what the QC engineer selected
+    resolved_expected_values = step.get("expected_values")
+    conditional_rules = step.get("conditional_expected_values") or []
+    custom_values_ctx = session_ctx.get("custom_values") if session_ctx else None
+    if conditional_rules and custom_values_ctx:
+        for rule in conditional_rules:
+            when_field = rule.get("when_field", "")
+            when_value = str(rule.get("when_value", ""))
+            actual = str(custom_values_ctx.get(when_field, ""))
+            if actual == when_value:
+                if rule.get("expected_values"):
+                    resolved_expected_values = rule["expected_values"]
+                    step_with_context["expected_values"] = rule["expected_values"]
+                if rule.get("pass_criteria"):
+                    step_with_context["pass_criteria"] = rule["pass_criteria"]
+                logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
+                break
+
     for attempt in range(1, max_attempts + 1):
         ai_start = _time.time()
         try:
-            reference_images = await db.step_reference_images.find(
-                {"step_id": step_id}, {"_id": 0}
-            ).to_list(5)
-
-            # Add session context so AI knows unit configuration
-            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
-            step_with_context = {**step}
-            if session_ctx:
-                power_supply = session_ctx.get("power_supply")
-                step_with_context["_power_supply"] = power_supply
-                step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
-                step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
-                custom_values = session_ctx.get("custom_values")
-                if custom_values:
-                    step_with_context["_custom_values"] = custom_values
-
-            if tolerance_config:
-                step_with_context["_tolerance_config"] = tolerance_config
-
-            # Resolve conditional expected values based on what the QC engineer selected
-            resolved_expected_values = step.get("expected_values")
-            conditional_rules = step.get("conditional_expected_values") or []
-            custom_values_ctx = session_ctx.get("custom_values") if session_ctx else None
-            if conditional_rules and custom_values_ctx:
-                for rule in conditional_rules:
-                    when_field = rule.get("when_field", "")
-                    when_value = str(rule.get("when_value", ""))
-                    actual = str(custom_values_ctx.get(when_field, ""))
-                    if actual == when_value:
-                        if rule.get("expected_values"):
-                            resolved_expected_values = rule["expected_values"]
-                            step_with_context["expected_values"] = rule["expected_values"]
-                        if rule.get("pass_criteria"):
-                            step_with_context["pass_criteria"] = rule["pass_criteria"]
-                        logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
-                        break
-
             ai_result = await analyze_image_with_ai(
                 image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
             )
@@ -436,8 +448,8 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
 
             # Transient AI failure — retry if attempts remain
             if error_type == "ai_failed" and attempt < max_attempts:
-                delay = RETRY_DELAYS[attempt - 1]
-                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} failed for '{step.get('name')}', retrying in {delay}s...")
+                delay = _random.uniform(1, 3)
+                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} failed for '{step.get('name')}', retrying in {delay:.1f}s...")
                 await asyncio.sleep(delay)
                 continue
 
@@ -456,8 +468,8 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
             await _record_ai_failure(test_id, step_id, step.get("name"), attempt, max_attempts,
                                       "quota_exceeded" if is_quota else "ai_failed", err_str, will_retry)
             if will_retry:
-                delay = RETRY_DELAYS[attempt - 1]
-                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} exception for '{step.get('name')}': {e}, retrying in {delay}s...")
+                delay = _random.uniform(1, 3)
+                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} exception for '{step.get('name')}': {e}, retrying in {delay:.1f}s...")
                 await asyncio.sleep(delay)
                 continue
             logger.error(f"[VERIFY][BG] AI analysis failed for step '{step.get('name')}' after {max_attempts} attempts: {e}")

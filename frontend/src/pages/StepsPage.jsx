@@ -45,6 +45,7 @@ export default function StepsPage() {
     report_mapping: null,
     qc_mappings: [],
     conditional_expected_values: [],
+    step_condition: null,
   });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -123,6 +124,7 @@ export default function StepsPage() {
         qc_mappings: step.qc_mappings || (step.qc_mapping ? [step.qc_mapping] : []),
         conditional_expected_values: step.conditional_expected_values || [],
         ocr_validation: step.ocr_validation || null,
+        step_condition: step.step_condition || null,
       });
     } else {
       setEditingStep(null);
@@ -140,6 +142,7 @@ export default function StepsPage() {
         pass_criteria: "",
         qc_mappings: [],
         conditional_expected_values: [],
+        step_condition: null,
       });
     }
     setShowDialog(true);
@@ -271,6 +274,22 @@ export default function StepsPage() {
     }
   };
 
+  const selectedProd = products.find(p => p.id === selectedProduct);
+  const selectedProdType = productTypes.find(t => t.id === selectedProd?.product_type_id);
+  const productInputFields = (() => {
+    const fieldOptionConfig = selectedProd?.field_option_config || {};
+    const customFields = (selectedProdType?.default_test_input_fields || []).map(f =>
+      f.type === "select" && fieldOptionConfig[f.key]?.length > 0
+        ? { ...f, options: fieldOptionConfig[f.key] }
+        : f
+    );
+    const powerOptions = selectedProd?.power_options || [];
+    const powerField = powerOptions.length > 0
+      ? [{ key: "power_supply", label: "Power Supply", type: "select", options: powerOptions }]
+      : [];
+    return [...powerField, ...customFields];
+  })();
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -336,11 +355,8 @@ export default function StepsPage() {
         onPhaseChange={handlePhaseChange}
         onSubmit={handleSubmit}
         token={token}
-        productInputFields={products.find(p => p.id === selectedProduct)?.test_input_fields || []}
-        reportTemplate={(() => {
-          const prod = products.find(p => p.id === selectedProduct);
-          return productTypes.find(t => t.id === prod?.product_type_id)?.report_template || null;
-        })()}
+        productInputFields={productInputFields}
+        reportTemplate={selectedProdType?.report_template || null}
       />
 
       {steps.length === 0 ? (
@@ -367,6 +383,7 @@ export default function StepsPage() {
               uploadingRef={uploadingRef}
               getPhaseColor={getPhaseColor}
               getPhaseLabel={getPhaseLabel}
+              productInputFields={productInputFields}
             />
           ))}
         </div>

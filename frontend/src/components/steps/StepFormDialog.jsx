@@ -421,6 +421,86 @@ export const StepFormDialog = ({
               token={token}
               referenceImageBase64={formData.reference_image_base64}
             />
+
+            {/* Conditional Step Inclusion */}
+            {productInputFields.length > 0 && (
+              <div className="space-y-3 border rounded-lg p-3 bg-muted/20">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm font-semibold flex items-center gap-2">
+                    <GitBranch className="w-4 h-4 text-orange-500" />
+                    Conditional Step
+                  </Label>
+                  <Switch
+                    checked={!!formData.step_condition}
+                    onCheckedChange={(checked) =>
+                      setFormData({ ...formData, step_condition: checked ? { when_field: "", when_value: "" } : null })
+                    }
+                  />
+                </div>
+                {formData.step_condition && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      This step is only added to a test when the selected input field matches the specified value at test creation time.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Input Field</Label>
+                        <Select
+                          value={formData.step_condition.when_field}
+                          onValueChange={(val) =>
+                            setFormData({ ...formData, step_condition: { when_field: val, when_value: "" } })
+                          }
+                        >
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue placeholder="Select field…" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {productInputFields.map((f) => (
+                              <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Value</Label>
+                        {(() => {
+                          const field = productInputFields.find(f => f.key === formData.step_condition.when_field);
+                          if (field?.type === "select" && field.options?.length > 0) {
+                            return (
+                              <Select
+                                value={formData.step_condition.when_value}
+                                onValueChange={(val) =>
+                                  setFormData({ ...formData, step_condition: { ...formData.step_condition, when_value: val } })
+                                }
+                              >
+                                <SelectTrigger className="h-8 text-xs">
+                                  <SelectValue placeholder="Select value…" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {field.options.map((opt) => (
+                                    <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            );
+                          }
+                          return (
+                            <Input
+                              className="h-8 text-xs"
+                              placeholder="Expected value…"
+                              value={formData.step_condition.when_value}
+                              onChange={(e) =>
+                                setFormData({ ...formData, step_condition: { ...formData.step_condition, when_value: e.target.value } })
+                              }
+                            />
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </ScrollArea>
 

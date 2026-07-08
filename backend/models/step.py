@@ -35,6 +35,7 @@ class VerificationStepCreate(BaseModel):
     qc_mappings: Optional[List[StepQCMapping]] = None  # maps this step to multiple QC report rows
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
     ocr_validation: Optional[Dict[str, Any]] = None
+    step_condition: Optional[Dict[str, Any]] = None  # {"when_field": "key", "when_value": "val"} — step only included when custom_values match
 
 
 class VerificationStepResponse(BaseModel):
@@ -58,4 +59,5 @@ class VerificationStepResponse(BaseModel):
     qc_mappings: Optional[List[Dict[str, Any]]] = None  # maps to multiple QC report rows
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
     ocr_validation: Optional[Dict[str, Any]] = None
+    step_condition: Optional[Dict[str, Any]] = None
     created_at: str

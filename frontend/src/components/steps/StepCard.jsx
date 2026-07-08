@@ -8,7 +8,8 @@ import {
   Image as ImageIcon,
   Loader2,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  GitBranch
 } from "lucide-react";
 
 export const StepCard = ({
@@ -20,7 +21,8 @@ export const StepCard = ({
   onQuickRefUpload,
   uploadingRef,
   getPhaseColor,
-  getPhaseLabel
+  getPhaseLabel,
+  productInputFields = [],
 }) => {
   return (
     <Card
@@ -45,6 +47,14 @@ export const StepCard = ({
                 >
                   {getPhaseLabel(step.phase, step.phase_id, step.phase_name)}
                 </Badge>
+                {step.step_condition?.when_field && (
+                  <Badge variant="outline" className="gap-1 text-orange-600 border-orange-400 bg-orange-50">
+                    <GitBranch className="w-3 h-3" />
+                    {productInputFields.find(f => f.key === step.step_condition.when_field)?.label || step.step_condition.when_field}
+                    {" = "}
+                    {step.step_condition.when_value}
+                  </Badge>
+                )}
               </CardTitle>
               <CardDescription className="mt-1">{step.cv_task}</CardDescription>
             </div>
@@ -94,6 +104,26 @@ export const StepCard = ({
                   <pre className="text-xs font-mono bg-muted p-2 rounded mt-1">
                     {JSON.stringify(step.expected_values, null, 2)}
                   </pre>
+                </div>
+              )}
+              {step.step_condition?.when_field && (
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground flex items-center gap-1">
+                    <GitBranch className="w-3.5 h-3.5 text-orange-500" />
+                    Step Condition
+                  </p>
+                  <div className="mt-1 flex items-center gap-2 text-sm">
+                    <span className="font-medium">
+                      {productInputFields.find(f => f.key === step.step_condition.when_field)?.label || step.step_condition.when_field}
+                    </span>
+                    <span className="text-muted-foreground">=</span>
+                    <Badge variant="secondary" className="font-mono text-xs">
+                      {step.step_condition.when_value}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    This step is only included when the above condition is met at test creation.
+                  </p>
                 </div>
               )}
             </div>
