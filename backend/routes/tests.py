@@ -299,6 +299,27 @@ def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
     return None
 
 
+async def _record_ai_failure(test_id: str, step_id: str, step_name: str, attempt: int, max_attempts: int,
+                              error_type: str, error_message: str, will_retry: bool):
+    """Persist every failed Gemini attempt (quota/unavailable/other) so failures can be counted
+    and monitored, not just the final outcome of a step's retry loop."""
+    try:
+        await db.ai_failures.insert_one({
+            "id": str(uuid.uuid4()),
+            "test_id": test_id,
+            "step_id": step_id,
+            "step_name": step_name,
+            "attempt": attempt,
+            "max_attempts": max_attempts,
+            "error_type": error_type,
+            "error_message": error_message,
+            "will_retry": will_retry,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+    except Exception as e:
+        logger.warning(f"[VERIFY][BG] Failed to record ai_failures entry: {e}")
+
+
 async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
     """Background task: run Gemini AI analysis with auto-retry on transient failures."""
     import time as _time
@@ -402,6 +423,12 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
             status = ai_result.get("status", "warning")
             error_type = ai_result.get("error_type")
 
+            if error_type in ("quota_exceeded", "ai_failed"):
+                will_retry = error_type == "ai_failed" and attempt < max_attempts
+                error_message = (ai_result.get("issues") or [ai_result.get("summary", "")])[0]
+                await _record_ai_failure(test_id, step_id, step.get("name"), attempt, max_attempts,
+                                          error_type, error_message, will_retry)
+
             # Quota exhausted — retrying won't help, give up immediately
             if error_type == "quota_exceeded":
                 logger.warning(f"[VERIFY][BG] Quota exceeded for '{step.get('name')}', not retrying")
@@ -424,13 +451,17 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
         except Exception as e:
             ai_elapsed = _time.time() - ai_start
             err_str = str(e)
-            if attempt < max_attempts:
+            is_quota = "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower()
+            will_retry = attempt < max_attempts
+            await _record_ai_failure(test_id, step_id, step.get("name"), attempt, max_attempts,
+                                      "quota_exceeded" if is_quota else "ai_failed", err_str, will_retry)
+            if will_retry:
                 delay = RETRY_DELAYS[attempt - 1]
                 logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} exception for '{step.get('name')}': {e}, retrying in {delay}s...")
                 await asyncio.sleep(delay)
                 continue
             logger.error(f"[VERIFY][BG] AI analysis failed for step '{step.get('name')}' after {max_attempts} attempts: {e}")
-            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
+            if is_quota:
                 status = "warning"
                 ai_result = {"status": "warning", "error_type": "quota_exceeded", "summary": "AI quota exceeded. Please wait a moment and retry.", "confidence": 0}
             else:

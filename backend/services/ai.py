@@ -293,27 +293,71 @@ def _prepare_images(image_base64: str, reference_images: list = None) -> list:
 
 def _parse_ai_response(response_text: str, num_reference_images: int) -> dict:
     """Parse Gemini's text response into a structured result dict."""
-    import json
+    import json, re
+
+    def _attach_meta(d):
+        d["ai_model"] = GEMINI_MODEL
+        d["reference_images_used"] = num_reference_images
+        return d
+
+    # 1. Try code-fenced JSON first
+    cleaned = response_text or ""
+    if "```json" in cleaned:
+        cleaned = cleaned.split("```json")[1].split("```")[0]
+    elif "```" in cleaned:
+        cleaned = cleaned.split("```")[1].split("```")[0]
     try:
-        cleaned = response_text
-        if "```json" in cleaned:
-            cleaned = cleaned.split("```json")[1].split("```")[0]
-        elif "```" in cleaned:
-            cleaned = cleaned.split("```")[1].split("```")[0]
-        result = json.loads(cleaned)
-        result["ai_model"] = GEMINI_MODEL
-        result["reference_images_used"] = num_reference_images
-        return result
-    except json.JSONDecodeError:
-        return {
-            "status": "warning",
-            "confidence": 50,
-            "detected_values": {},
-            "issues": ["Could not parse AI response"],
-            "summary": response_text[:200] if response_text else "No response",
-            "ai_model": GEMINI_MODEL,
-            "reference_images_used": num_reference_images
-        }
+        return _attach_meta(json.loads(cleaned))
+    except (json.JSONDecodeError, ValueError):
+        pass
+
+    # 2. Try extracting the first {...} block from anywhere in the response
+    brace_match = re.search(r'\{[^{}]*\}', response_text, re.DOTALL)
+    if brace_match:
+        try:
+            return _attach_meta(json.loads(brace_match.group()))
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+    # 3. Parse Gemini's plain-text structured format:
+    #    "Confidence: 90 Detected values: {...} Issues: [...] Status: pass Summary: ..."
+    result = {}
+    conf_m = re.search(r'Confidence(?:\s+Score)?[:\s]+(\d+)', response_text, re.IGNORECASE)
+    if conf_m:
+        result["confidence"] = int(conf_m.group(1))
+    status_m = re.search(r'Status[:\s]+(pass|fail|warning)', response_text, re.IGNORECASE)
+    if status_m:
+        result["status"] = status_m.group(1).lower()
+    summary_m = re.search(r'Summary[:\s]+(.+)', response_text, re.IGNORECASE | re.DOTALL)
+    if summary_m:
+        result["summary"] = summary_m.group(1).strip()
+    det_m = re.search(r'Detected\s+[Vv]alues?[:\s]+(\{[^}]*\})', response_text)
+    if det_m:
+        try:
+            result["detected_values"] = json.loads(det_m.group(1))
+        except (json.JSONDecodeError, ValueError):
+            pass
+    issues_m = re.search(r'Issues[:\s]+(\[[^\]]*\])', response_text)
+    if issues_m:
+        try:
+            result["issues"] = json.loads(issues_m.group(1))
+        except (json.JSONDecodeError, ValueError):
+            pass
+    if result.get("status") or result.get("summary"):
+        result.setdefault("status", "warning")
+        result.setdefault("confidence", 50)
+        result.setdefault("detected_values", {})
+        result.setdefault("issues", [])
+        return _attach_meta(result)
+
+    # 4. Total fallback
+    return _attach_meta({
+        "status": "warning",
+        "confidence": 50,
+        "detected_values": {},
+        "issues": ["Could not parse AI response"],
+        "summary": response_text[:300] if response_text else "No response",
+    })
 
 
 async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_values: dict = None, reference_images: list = None, product_type_name: str = "Industrial") -> dict:

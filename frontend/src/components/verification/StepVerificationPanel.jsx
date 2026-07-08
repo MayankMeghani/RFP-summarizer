@@ -50,6 +50,12 @@ const getStatusIcon = (status) => {
   }
 };
 
+const cleanSummary = (summary) => {
+  if (!summary) return summary;
+  const match = summary.match(/Summary:\s*(.+)/s);
+  return match ? match[1].trim() : summary;
+};
+
 const OcrResultsBreakdown = ({ results, combinedText, aiDecided = false }) => {
   const [open, setOpen] = useState(false);
   const passed  = results.filter(r => r.passed === true).length;
@@ -264,7 +270,7 @@ export const StepVerificationPanel = ({
                     )}
                   </div>
                   {currentStepResult.ai_analysis?.summary && (
-                    <p className="text-sm">{currentStepResult.ai_analysis.summary}</p>
+                    <p className="text-sm">{cleanSummary(currentStepResult.ai_analysis.summary)}</p>
                   )}
                   {currentStepResult.ai_analysis?.issues?.length > 0 && (
                     <div className="mt-2">
@@ -635,7 +641,7 @@ export const StepVerificationPanel = ({
                     <Badge variant="outline" className="ml-auto text-xs">{h.ai_analysis.confidence}%</Badge>
                   )}
                 </div>
-                {h.ai_analysis?.summary && <p className="text-xs text-muted-foreground">{h.ai_analysis.summary}</p>}
+                {h.ai_analysis?.summary && <p className="text-xs text-muted-foreground">{cleanSummary(h.ai_analysis.summary)}</p>}
                 {h.notes && <p className="text-xs mt-1">Notes: {h.notes}</p>}
                 {h.manual_override && (
                   <p className="text-xs mt-1 text-blue-600">Manual {h.manual_override.action}: {h.manual_override.comments}</p>
