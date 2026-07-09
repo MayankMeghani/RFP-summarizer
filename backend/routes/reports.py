@@ -626,7 +626,7 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
     report_title = None
     session_field_mappings = {}
     report_header_config = None
-    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1, "name": 1, "model_name": 1})
+    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1, "name": 1, "model_name": 1, "report_name": 1})
     if product and product.get("product_type_id"):
         session_field_mappings = product.get("qc_session_mappings") or {}
         product_type = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0})
@@ -637,9 +637,12 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
                 product_name = (product.get("name") or "").strip()
                 model_name = (product.get("model_name") or "").strip()
                 template_title = (report_template.get("title") or "Inspection Report").strip()
-                prefix_parts = [p for p in [model_name, product_name] if p]
-                prefix = " ".join(prefix_parts)
-                report_title = f"{prefix} - {template_title}" if prefix else template_title
+                if product.get("report_name", "").strip():
+                    report_title = product["report_name"].strip()
+                else:
+                    prefix_parts = [p for p in [model_name, product_name] if p]
+                    prefix = " ".join(prefix_parts)
+                    report_title = f"{prefix} - {template_title}" if prefix else template_title
 
     # Auto-fill known keys from session data
     _AUTO_FILL = {

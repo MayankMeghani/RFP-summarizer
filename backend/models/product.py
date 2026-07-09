@@ -103,7 +103,7 @@ class QCReportRow(BaseModel):
     label: str
     observationType: str                     # "symbol" | "text"
     required: bool = False
-    source: str                              # "step_result" | "session_field" | "static"
+    source: str                              # "step_result" | "session_field" | "static" | "manual"
     # source == "step_result"
     separator: str = ", "                    # joins multiple step values when multiple steps map here
     # source == "session_field"
@@ -111,6 +111,8 @@ class QCReportRow(BaseModel):
     value_map: Optional[Dict[str, str]] = None  # e.g. {"1": "Single", "2": "Dual"}
     # source == "static"
     static_value: Optional[str] = None
+    # source == "manual" with predefined choices
+    options: Optional[List[str]] = None     # if set, tester selects from these at report time
 
 
 class QCReportSection(BaseModel):
@@ -163,6 +165,7 @@ class ProductCreate(BaseModel):
     name: str
     description: str
     model_name: Optional[str] = None  # short product identifier used in QC report footer
+    report_name: Optional[str] = None  # overrides auto-generated report title; falls back to "{model_name} {name} - {template_title}"
     product_type_id: str  # Reference to ProductType
     product_type: str = ""  # Will be populated from ProductType
     power_options: Optional[List[str]] = None
@@ -177,6 +180,7 @@ class ProductResponse(BaseModel):
     name: str
     description: str
     model_name: Optional[str] = None
+    report_name: Optional[str] = None
     product_type_id: str
     product_type: str
     product_type_name: Optional[str] = None

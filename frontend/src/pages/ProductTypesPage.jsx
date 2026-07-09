@@ -56,6 +56,7 @@ const normalizeTemplateRow = (row, sectionKey, idx) => ({
   static_value: row.static_value || "",
   columns: row.columns || null,
   grid_config: row.grid_config || null,
+  options: row.options || null,
 });
 
 const DEFAULT_GENERAL_FIELDS = [
@@ -86,6 +87,7 @@ const makeNewRow = (sectionKey, existingRows) => ({
   required_value: "",
   columns: null,
   grid_config: null,
+  options: null,
 });
 
 const makeDefaultGrid = (rows, cols) => ({
@@ -1110,6 +1112,39 @@ export default function ProductTypesPage() {
                                     placeholder="Always shown as-is in report"
                                     className="h-6 text-xs w-44"
                                   />
+                                </div>
+                              ) : (row.source || "step_result") === "manual" ? (
+                                <div className="space-y-1 w-full">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <Label className="text-xs text-muted-foreground whitespace-nowrap">Options</Label>
+                                    {(row.options || []).map((opt, oIdx) => (
+                                      <Badge key={oIdx} variant="secondary" className="gap-1 text-xs font-normal">
+                                        {opt}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const next = (row.options || []).filter((_, i) => i !== oIdx);
+                                            updateRow(sIdx, rIdx, { options: next.length ? next : null });
+                                          }}
+                                          className="ml-0.5 hover:text-destructive"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      </Badge>
+                                    ))}
+                                    <Input
+                                      placeholder="Add option, press Enter"
+                                      className="h-6 text-xs w-36"
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter" && e.target.value.trim()) {
+                                          updateRow(sIdx, rIdx, { options: [...(row.options || []), e.target.value.trim()] });
+                                          e.target.value = "";
+                                          e.preventDefault();
+                                        }
+                                      }}
+                                    />
+                                  </div>
+                                  <p className="text-xs text-muted-foreground">No options = free text. With options = dropdown for tester.</p>
                                 </div>
                               ) : null}
                             </div>

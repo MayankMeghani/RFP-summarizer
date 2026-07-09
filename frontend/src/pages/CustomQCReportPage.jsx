@@ -237,6 +237,7 @@ export default function CustomQCReportPage() {
             required_value: row.required_value ?? sectionDef.rows?.[idx]?.required_value ?? "",
             columns: row.columns || null,
             grid_config: gc,
+            options: row.options || sectionDef.rows?.[idx]?.options || null,
           };
         }),
       };
@@ -681,6 +682,20 @@ export default function CustomQCReportPage() {
                             <SelectItem key={opt.value} value={opt.value}>
                               {opt.label}
                             </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : row.options?.length > 0 ? (
+                      <Select
+                        value={row.observation}
+                        onValueChange={(val) => updateSectionRow(sectionKey, idx, "observation", val)}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {row.options.map((opt) => (
+                            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>

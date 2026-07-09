@@ -59,6 +59,7 @@ export default function ProductsPage() {
   const [formData, setFormData] = useState({
     name: "",
     model_name: "",
+    report_name: "",
     description: "",
     product_type_id: "",
     power_options: null,
@@ -102,6 +103,7 @@ export default function ProductsPage() {
       setFormData({
         name: product.name,
         model_name: product.model_name || "",
+        report_name: product.report_name || "",
         description: product.description,
         product_type_id: product.product_type_id || "",
         power_options: product.power_options || null,
@@ -116,6 +118,7 @@ export default function ProductsPage() {
       setFormData({
         name: "",
         model_name: "",
+        report_name: "",
         description: "",
         product_type_id: defaultType?.id || "",
         power_options: defaultType?.default_power_options || null,
@@ -371,6 +374,21 @@ export default function ProductsPage() {
                 </div>
               );
             })()}
+
+            {/* Report Name */}
+            {selectedType?.report_template && (
+              <div className="space-y-1 border-t pt-4">
+                <Label className="text-sm font-semibold">Report Name</Label>
+                <Input
+                  placeholder={[formData.model_name, formData.name].filter(Boolean).join(" ") + (selectedType?.report_template?.title ? ` - ${selectedType.report_template.title}` : "") || "e.g. SGC1 Sample Gas Cooler - Inspection Report"}
+                  value={formData.report_name}
+                  onChange={(e) => setFormData({ ...formData, report_name: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Leave blank to auto-generate: <span className="font-mono">{[formData.model_name, formData.name].filter(Boolean).join(" ")}{selectedType?.report_template?.title ? ` - ${selectedType.report_template.title}` : ""}</span>
+                </p>
+              </div>
+            )}
 
             {/* QC Session Field Mappings */}
             {(() => {
