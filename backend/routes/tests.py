@@ -392,6 +392,10 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
     reference_images = await db.step_reference_images.find(
         {"step_id": step_id}, {"_id": 0}
     ).to_list(5)
+    # Fall back to the step's own legacy reference_image_base64 if no gallery images exist
+    if not reference_images and step.get("reference_image_base64"):
+        reference_images = [{"image_base64": step["reference_image_base64"], "label": "reference", "is_positive_example": True}]
+        logger.info(f"[VERIFY][BG] Using legacy reference_image_base64 for step '{step.get('name')}' (no step_reference_images found)")
 
     session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
     step_with_context = {**step}
