@@ -12,6 +12,7 @@ from db import db
 from models import CV_TASK_TEMPLATES, StepReferenceImage, ReferenceImageUpdate, MAX_IMAGE_SIZE_BYTES
 from services.auth import get_current_user, require_admin, require_superadmin, log_operation
 from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
+from services.ai import _prepare_ref_image_for_ai
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -170,6 +171,94 @@ async def clear_old_logs(days_old: int = 30, user: dict = Depends(require_supera
     )
     
     return {"message": f"Deleted {result.deleted_count} logs older than {days_old} days"}
+
+
+# ==================== TOKEN USAGE (NOC) ====================
+
+@router.get("/noc/token-usage")
+async def get_token_usage_stats(days: int = 30, user: dict = Depends(require_superadmin)):
+    """Aggregate Gemini token usage across test sessions and deleted tests for the NOC dashboard."""
+    from collections import defaultdict
+    now = datetime.now(timezone.utc)
+    if days == 0:
+        cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    else:
+        cutoff = (now - timedelta(days=days)).isoformat()
+
+    sessions = await db.test_sessions.find(
+        {"started_at": {"$gte": cutoff}, "token_usage": {"$exists": True, "$ne": None}},
+        {"_id": 0, "id": 1, "token_usage": 1, "product_name": 1, "serial_number": 1, "tester_name": 1, "started_at": 1}
+    ).to_list(5000)
+
+    deleted = await db.token_usage_log.find(
+        {"deleted_at": {"$gte": cutoff}},
+        {"_id": 0, "token_usage": 1}
+    ).to_list(1000)
+
+    total_prompt = total_output = total_tokens = 0
+    by_product = defaultdict(lambda: {"prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0, "test_count": 0})
+    top_tests = []
+
+    for sess in sessions:
+        tu = sess.get("token_usage") or {}
+        p = tu.get("prompt_tokens") or 0
+        o = tu.get("output_tokens") or 0
+        t = tu.get("total_tokens") or 0
+        total_prompt += p
+        total_output += o
+        total_tokens += t
+        prod = sess.get("product_name", "Unknown")
+        by_product[prod]["prompt_tokens"] += p
+        by_product[prod]["output_tokens"] += o
+        by_product[prod]["total_tokens"] += t
+        by_product[prod]["test_count"] += 1
+        top_tests.append({
+            "test_id": sess["id"],
+            "product_name": prod,
+            "serial_number": sess.get("serial_number", ""),
+            "tester_name": sess.get("tester_name", ""),
+            "total_tokens": t,
+            "prompt_tokens": p,
+            "output_tokens": o,
+            "started_at": sess.get("started_at", ""),
+        })
+
+    test_count = len(sessions)
+    del_prompt = del_output = del_total = 0
+    for d in deleted:
+        tu = d.get("token_usage") or {}
+        del_prompt += tu.get("prompt_tokens") or 0
+        del_output += tu.get("output_tokens") or 0
+        del_total += tu.get("total_tokens") or 0
+
+    top_tests.sort(key=lambda x: -x["total_tokens"])
+
+    return {
+        "period_days": days,
+        "total": {
+            "prompt_tokens": total_prompt,
+            "output_tokens": total_output,
+            "total_tokens": total_tokens,
+            "test_count": test_count,
+        },
+        "avg_per_test": {
+            "prompt_tokens": round(total_prompt / test_count) if test_count else 0,
+            "output_tokens": round(total_output / test_count) if test_count else 0,
+            "total_tokens": round(total_tokens / test_count) if test_count else 0,
+        },
+        "by_product": sorted(
+            [{"product_name": k, **v} for k, v in by_product.items()],
+            key=lambda x: -x["total_tokens"]
+        ),
+        "deleted_tests": {
+            "prompt_tokens": del_prompt,
+            "output_tokens": del_output,
+            "total_tokens": del_total,
+            "count": len(deleted),
+        },
+        "top_tests": top_tests[:10],
+    }
+
 
 # ==================== STEP TESTING LOGS (NOC) ====================
 
@@ -456,6 +545,7 @@ async def add_reference_image(
     image_content = _preprocess_reference_image(image_content)
 
     image_base64 = base64.b64encode(image_content).decode()
+    ai_image_base64 = await asyncio.to_thread(_prepare_ref_image_for_ai, image_content)
 
     ref_id = str(uuid.uuid4())
 
@@ -466,6 +556,7 @@ async def add_reference_image(
         "id": ref_id,
         "step_id": step_id,
         "image_base64": image_base64,
+        "ai_image_base64": ai_image_base64,
         "image_url": s3_url,
         "label": label,
         "description": description,
@@ -594,6 +685,7 @@ async def bulk_upload_finetune_images(
             continue
         image_content = _preprocess_reference_image(image_content)
         image_base64 = base64.b64encode(image_content).decode()
+        ai_image_base64 = await asyncio.to_thread(_prepare_ref_image_for_ai, image_content)
         ref_id = str(uuid.uuid4())
 
         s3_url = await asyncio.to_thread(upload_to_s3, image_content, f"references/{step_id}/{ref_id}.jpg")
@@ -601,6 +693,7 @@ async def bulk_upload_finetune_images(
             "id": ref_id,
             "step_id": step_id,
             "image_base64": image_base64,
+            "ai_image_base64": ai_image_base64,
             "image_url": s3_url,
             "label": f"{label_prefix}_{existing_count + idx + 1}",
             "description": description or f"{'Correct state' if is_positive else 'Defect example'} for {step.get('name', 'step')}",

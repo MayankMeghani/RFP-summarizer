@@ -9,7 +9,7 @@ import { compressImage } from "../utils/imageCompression";
 import { useCompressionSettings } from "../utils/CompressionContext";
 import { StepFormDialog } from "../components/steps/StepFormDialog";
 import { StepCard } from "../components/steps/StepCard";
-import { Plus, ListChecks, Loader2, FileUp } from "lucide-react";
+import { Plus, ListChecks, Loader2 } from "lucide-react";
 
 export default function StepsPage() {
   const { token } = useAuth();
@@ -27,7 +27,6 @@ export default function StepsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [expandedStep, setExpandedStep] = useState(null);
   const [uploadingRef, setUploadingRef] = useState(null);
-  const [bulkUploading, setBulkUploading] = useState(false);
 
   const [formData, setFormData] = useState({
     product_id: "",
@@ -227,20 +226,7 @@ export default function StepsPage() {
     }
   };
 
-  const handleBulkUploadFromExcel = async () => {
-    setBulkUploading(true);
-    try {
-      const response = await axios.post(`${API}/steps/upload-reference-images`, {}, { headers });
-      toast.success(response.data.message);
-      fetchSteps(selectedProduct);
-    } catch (error) {
-      toast.error("Failed to load images from Excel");
-    } finally {
-      setBulkUploading(false);
-    }
-  };
-
-  const getPhaseColor = (phase, phaseId) => {
+const getPhaseColor = (phase, phaseId) => {
     if (phaseId) {
       const phaseObj = phases.find(p => p.id === phaseId);
       if (phaseObj) return phaseObj.color;
@@ -320,21 +306,7 @@ export default function StepsPage() {
             </SelectContent>
           </Select>
 
-          <Button
-            variant="outline"
-            onClick={handleBulkUploadFromExcel}
-            disabled={bulkUploading || !selectedProduct}
-            data-testid="bulk-upload-btn"
-          >
-            {bulkUploading ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <FileUp className="w-4 h-4 mr-2" />
-            )}
-            Load Excel Images
-          </Button>
-
-          <Button onClick={() => handleOpenDialog()} disabled={!selectedProduct} data-testid="add-step-btn">
+<Button onClick={() => handleOpenDialog()} disabled={!selectedProduct} data-testid="add-step-btn">
             <Plus className="w-4 h-4 mr-2" />
             Add Step
           </Button>

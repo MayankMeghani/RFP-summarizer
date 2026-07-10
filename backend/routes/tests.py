@@ -177,11 +177,35 @@ async def get_test_session(test_id: str, user: dict = Depends(get_current_user))
 
 @router.delete("/tests/{test_id}")
 async def delete_test_session(test_id: str, user: dict = Depends(get_current_user)):
-    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0, "status": 1})
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
     if not session:
         raise HTTPException(status_code=404, detail="Test session not found")
     if session.get("status") != "in_progress":
         raise HTTPException(status_code=400, detail="Only in-progress tests can be deleted")
+
+    # Snapshot token usage before deletion so spend isn't lost
+    total_prompt = total_output = total_tokens = 0
+    for sr in session.get("step_results", []):
+        for tu in [sr.get("token_usage")] + [h.get("token_usage") for h in sr.get("retry_history", [])]:
+            if not tu:
+                continue
+            total_prompt += tu.get("prompt_tokens") or 0
+            total_output += tu.get("output_tokens") or 0
+            total_tokens += tu.get("total_tokens") or 0
+
+    if total_tokens:
+        await db.token_usage_log.insert_one({
+            "id": str(uuid.uuid4()),
+            "test_id": test_id,
+            "product_id": session.get("product_id"),
+            "product_name": session.get("product_name"),
+            "tester_id": session.get("tester_id"),
+            "tester_name": session.get("tester_name"),
+            "token_usage": {"prompt_tokens": total_prompt, "output_tokens": total_output, "total_tokens": total_tokens},
+            "reason": "test_deleted",
+            "deleted_at": datetime.now(timezone.utc).isoformat(),
+        })
+
     await db.test_sessions.delete_one({"id": test_id})
     return {"message": "Test session deleted"}
 
@@ -249,6 +273,7 @@ async def verify_step(
                 "notes": sr.get("notes"),
                 "verified_at": sr.get("verified_at"),
                 "manual_override": sr.get("manual_override"),
+                "token_usage": sr.get("token_usage"),
             }
             history = sr.get("retry_history", [])
             history.append(prev_attempt)
@@ -256,23 +281,16 @@ async def verify_step(
             session["step_results"][i]["retry_count"] = sr.get("retry_count", 0) + 1
             break
 
-    # Upload captured image to S3 (keep base64 as fallback)
-    s3_url = await asyncio.to_thread(
-        upload_base64_to_s3,
-        step_result.captured_image_base64,
-        f"captures/{test_id}/{step_result.step_id}.jpg"
-    )
-
     _update_step_result(session, step_result.step_id, "analyzing", step_result.captured_image_base64, {"status": "analyzing", "message": "AI analysis in progress..."}, step_result.notes)
     for sr in session["step_results"]:
         if sr["step_id"] == step_result.step_id:
             sr["manual_override"] = None
-            if s3_url:
-                sr["captured_image_url"] = s3_url
             break
 
     current_step, _, _ = _calculate_session_progress(session, step["step_number"])
 
+    # Image is persisted as base64 here — S3 upload happens in background alongside AI.
+    # This guarantees the image is safe before the response returns, without blocking on S3.
     await db.test_sessions.update_one(
         {"id": test_id},
         {"$set": {
@@ -429,12 +447,28 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
                 logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
                 break
 
+    # S3 upload runs concurrently with the first AI attempt so neither blocks the other
+    s3_url = None
+    s3_key = f"captures/{test_id}/{step_id}.jpg"
+
     for attempt in range(1, max_attempts + 1):
         ai_start = _time.time()
         try:
-            ai_result = await analyze_image_with_ai(
-                image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
-            )
+            if attempt == 1:
+                ai_outcome, s3_outcome = await asyncio.gather(
+                    analyze_image_with_ai(image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name),
+                    asyncio.to_thread(upload_base64_to_s3, image_base64, s3_key),
+                    return_exceptions=True,
+                )
+                ai_result = ai_outcome if not isinstance(ai_outcome, Exception) else None
+                if isinstance(s3_outcome, str):
+                    s3_url = s3_outcome
+                if ai_result is None:
+                    raise ai_outcome
+            else:
+                ai_result = await analyze_image_with_ai(
+                    image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
+                )
             ai_elapsed = _time.time() - ai_start
             status = ai_result.get("status", "warning")
             error_type = ai_result.get("error_type")
@@ -496,6 +530,7 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
 
     # Atomic update of just this step's fields to avoid race conditions
     verified_at = datetime.now(timezone.utc).isoformat()
+    token_usage = ai_result.get("token_usage")
     ai_update = {
         "step_results.$.status": status,
         "step_results.$.ai_analysis": ai_result,
@@ -503,7 +538,10 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
         "step_results.$.verified_at": verified_at,
         "step_results.$.ai_elapsed_ms": round(ai_elapsed * 1000) if ai_elapsed is not None else None,
         "step_results.$.ocr_elapsed_ms": round(ocr_elapsed * 1000) if ocr_elapsed is not None else None,
+        "step_results.$.token_usage": token_usage,
     }
+    if s3_url:
+        ai_update["step_results.$.captured_image_url"] = s3_url
     if ocr_val_result:
         ai_update["step_results.$.ocr_validation_result"] = ocr_val_result
     await db.test_sessions.update_one(
@@ -511,19 +549,32 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
         {"$set": ai_update}
     )
 
-    # Re-fetch to calculate session progress
+    # Re-fetch to calculate session progress and aggregate token usage
     session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
     if not session:
         return
 
     current_step, final_status, completed_at = _calculate_session_progress(session, step.get("step_number", 1))
 
+    # Sum token usage across all steps — current attempt + all retry history attempts
+    total_prompt = total_output = total_tokens = 0
+    for sr in session.get("step_results", []):
+        for tu in [sr.get("token_usage")] + [h.get("token_usage") for h in sr.get("retry_history", [])]:
+            if not tu:
+                continue
+            total_prompt += tu.get("prompt_tokens") or 0
+            total_output += tu.get("output_tokens") or 0
+            total_tokens += tu.get("total_tokens") or 0
+
+    session_token_usage = {"prompt_tokens": total_prompt, "output_tokens": total_output, "total_tokens": total_tokens} if total_tokens else None
+
     await db.test_sessions.update_one(
         {"id": test_id},
         {"$set": {
             "current_step": current_step,
             "status": final_status,
-            "completed_at": completed_at
+            "completed_at": completed_at,
+            "token_usage": session_token_usage,
         }}
     )
 
@@ -767,6 +818,7 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
                 "notes": s.get("notes"),
                 "verified_at": s.get("verified_at"),
                 "manual_override": s.get("manual_override"),
+                "token_usage": s.get("token_usage"),
             }
             history = s.get("retry_history", [])
             history.append(prev)

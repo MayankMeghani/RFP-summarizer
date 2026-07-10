@@ -153,3 +153,4 @@ credentials.json
 *.key
 .credentials
 .claude/
+test.py

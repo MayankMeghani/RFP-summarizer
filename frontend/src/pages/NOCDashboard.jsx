@@ -10,8 +10,9 @@ import { StepTestingTab } from "../components/noc/StepTestingTab";
 import { OperationLogsTab } from "../components/noc/OperationLogsTab";
 import { ErrorsTab } from "../components/noc/ErrorsTab";
 import { AnalyticsTab } from "../components/noc/AnalyticsTab";
+import { TokenUsageTab } from "../components/noc/TokenUsageTab";
 import { TestDetailDialog } from "../components/noc/TestDetailDialog";
-import { Activity, RefreshCw, Trash2, ListChecks } from "lucide-react";
+import { Activity, RefreshCw, Trash2, ListChecks, Zap } from "lucide-react";
 
 export default function NOCDashboard() {
   const { token } = useAuth();
@@ -20,6 +21,8 @@ export default function NOCDashboard() {
   const [stepLogs, setStepLogs] = useState([]);
   const [stepStats, setStepStats] = useState([]);
   const [stepPagination, setStepPagination] = useState({ skip: 0, limit: 50, total: 0 });
+  const [tokenUsage, setTokenUsage] = useState(null);
+  const [tokenDays, setTokenDays] = useState(30);
   const [selectedTest, setSelectedTest] = useState(null);
   const [testDetail, setTestDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +67,15 @@ export default function NOCDashboard() {
     }
   }, [headers]);
 
+  const fetchTokenUsage = useCallback(async (days) => {
+    try {
+      const response = await axios.get(`${API}/noc/token-usage?days=${days ?? 30}`, { headers });
+      setTokenUsage(response.data);
+    } catch (error) {
+      console.error("Failed to load token usage");
+    }
+  }, [headers]);
+
   const fetchStepLogs = useCallback(async () => {
     try {
       const params = new URLSearchParams({
@@ -82,6 +94,11 @@ export default function NOCDashboard() {
     }
   }, [headers, stepPagination.skip, stepPagination.limit, stepFilters]);
 
+  const handleTokenDaysChange = (d) => {
+    setTokenDays(d);
+    fetchTokenUsage(d);
+  };
+
   const fetchTestDetail = async (testId) => {
     try {
       const response = await axios.get(`${API}/step-testing-logs/${testId}/detail`, { headers });
@@ -95,15 +112,15 @@ export default function NOCDashboard() {
   useEffect(() => {
     const loadData = async () => {
       setLoading(true);
-      await Promise.all([fetchLogs(), fetchStats(), fetchStepLogs()]);
+      await Promise.all([fetchLogs(), fetchStats(), fetchStepLogs(), fetchTokenUsage(tokenDays)]);
       setLoading(false);
     };
     loadData();
-  }, [fetchLogs, fetchStats, fetchStepLogs]);
+  }, [fetchLogs, fetchStats, fetchStepLogs, fetchTokenUsage]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([fetchLogs(), fetchStats(), fetchStepLogs()]);
+    await Promise.all([fetchLogs(), fetchStats(), fetchStepLogs(), fetchTokenUsage(tokenDays)]);
     setRefreshing(false);
     toast.success("Data refreshed");
   };
@@ -167,6 +184,10 @@ export default function NOCDashboard() {
           <TabsTrigger value="logs">Operation Logs</TabsTrigger>
           <TabsTrigger value="errors">Recent Errors</TabsTrigger>
           <TabsTrigger value="analytics">Analytics</TabsTrigger>
+          <TabsTrigger value="token-usage" className="flex items-center gap-2">
+            <Zap className="w-4 h-4" />
+            Token Usage
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="step-testing">
@@ -199,6 +220,14 @@ export default function NOCDashboard() {
 
         <TabsContent value="analytics">
           <AnalyticsTab stats={stats} />
+        </TabsContent>
+
+        <TabsContent value="token-usage">
+          <TokenUsageTab
+            data={tokenUsage}
+            days={tokenDays}
+            setDays={handleTokenDaysChange}
+          />
         </TabsContent>
       </Tabs>
 

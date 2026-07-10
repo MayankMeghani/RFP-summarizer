@@ -39,11 +39,12 @@ export const StepCard = ({
               {step.step_number}
             </div>
             <div>
-              <CardTitle className="text-base flex items-center gap-2">
+              <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                 {step.name}
                 <Badge
                   style={{ backgroundColor: getPhaseColor(step.phase, step.phase_id) }}
-                  className="text-white"
+                  className="text-white max-w-[160px] truncate shrink-0"
+                  title={getPhaseLabel(step.phase, step.phase_id, step.phase_name)}
                 >
                   {getPhaseLabel(step.phase, step.phase_id, step.phase_name)}
                 </Badge>

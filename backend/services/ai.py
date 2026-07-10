@@ -259,24 +259,45 @@ def _resize_for_ai(img, max_dim=1024):
     return img.resize((new_w, new_h), _PILImage.LANCZOS)
 
 
+def _prepare_ref_image_for_ai(image_bytes: bytes) -> str:
+    """Process a reference image into AI-ready JPEG base64. Called once at upload time."""
+    import PIL.Image
+    from io import BytesIO
+    img = PIL.Image.open(BytesIO(image_bytes))
+    img = _auto_rotate_image(img)
+    img = img.convert('RGB')
+    img = _resize_for_ai(img, 512)
+    img.load()
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
 def _prepare_images(image_base64: str, reference_images: list = None) -> list:
-    """Decode base64 images into PIL objects for Gemini. Auto-rotates and resizes."""
+    """Process images for Gemini. Returns list of base64 JPEG strings ready for inline_data.
+    Reference images with ai_image_base64 are passed through directly — no PIL needed."""
     import PIL.Image
     from io import BytesIO
 
-    images = []
+    results = []
+
     test_img_data = base64.b64decode(image_base64)
     test_img = PIL.Image.open(BytesIO(test_img_data))
     test_img = _auto_rotate_image(test_img)
     test_img = test_img.convert('RGB')
     test_img = _resize_for_ai(test_img, 800)
     test_img.load()
-    images.append(test_img)
+    buf = BytesIO()
+    test_img.save(buf, format="JPEG", quality=85)
+    results.append(base64.b64encode(buf.getvalue()).decode())
     logger.info(f"Test image decoded: size={test_img.size}, mode={test_img.mode}")
 
     if reference_images:
         for idx, ref_img in enumerate(reference_images[:5]):
-            if ref_img.get("image_base64"):
+            ai_b64 = ref_img.get("ai_image_base64")
+            if ai_b64:
+                results.append(ai_b64)
+            elif ref_img.get("image_base64"):
                 try:
                     ref_img_data = base64.b64decode(ref_img["image_base64"])
                     ref_pil = PIL.Image.open(BytesIO(ref_img_data))
@@ -284,11 +305,13 @@ def _prepare_images(image_base64: str, reference_images: list = None) -> list:
                     ref_pil = ref_pil.convert('RGB')
                     ref_pil = _resize_for_ai(ref_pil, 512)
                     ref_pil.load()
-                    images.append(ref_pil)
+                    buf = BytesIO()
+                    ref_pil.save(buf, format="JPEG", quality=85)
+                    results.append(base64.b64encode(buf.getvalue()).decode())
                 except Exception as ref_err:
                     logger.warning(f"Skipping broken reference image {idx}: {ref_err}")
 
-    return images
+    return results
 
 
 def _parse_ai_response(response_text: str, num_reference_images: int) -> dict:
@@ -363,7 +386,6 @@ def _parse_ai_response(response_text: str, num_reference_images: int) -> dict:
 async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_values: dict = None, reference_images: list = None, product_type_name: str = "Industrial") -> dict:
     """Use Gemini Vision to analyze verification images with reference image comparison."""
     import time as _time
-    from io import BytesIO
     start_time = _time.time()
     step_name = step_info.get("name", "Unknown")
 
@@ -383,17 +405,14 @@ async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_val
         logger.info(f"[AI] Starting analysis for step '{step_name}' | model={GEMINI_MODEL} | image={img_size_kb:.0f}KB | refs={num_refs}")
 
         # Image processing is CPU-bound — run in thread pool so event loop stays free
-        images = await asyncio.to_thread(_prepare_images, image_base64, reference_images)
+        images_b64 = await asyncio.to_thread(_prepare_images, image_base64, reference_images)
 
         content_parts = [{"text": prompt}]
-        for img in images:
-            buf = BytesIO()
-            img.save(buf, format="JPEG", quality=85)
-            img_bytes = buf.getvalue()
+        for img_b64 in images_b64:
             content_parts.append({
                 "inline_data": {
                     "mime_type": "image/jpeg",
-                    "data": base64.b64encode(img_bytes).decode()
+                    "data": img_b64
                 }
             })
 
@@ -409,6 +428,20 @@ async def analyze_image_with_ai(image_base64: str, step_info: dict, expected_val
 
         api_elapsed = _time.time() - api_start
         result = _parse_ai_response(response_text, num_refs)
+
+        # Extract token usage from Gemini response metadata
+        usage = getattr(response, 'usage_metadata', None)
+        if usage:
+            token_usage = {
+                "prompt_tokens": getattr(usage, 'prompt_token_count', None),
+                "output_tokens": getattr(usage, 'candidates_token_count', None),
+                "total_tokens": getattr(usage, 'total_token_count', None),
+            }
+            result["token_usage"] = token_usage
+            logger.info(
+                f"[AI][TOKENS] Step '{step_name}' | prompt={token_usage['prompt_tokens']} "
+                f"output={token_usage['output_tokens']} total={token_usage['total_tokens']}"
+            )
 
         total_elapsed = _time.time() - start_time
         logger.info(f"[AI] Completed step '{step_name}' | status={result.get('status')} | confidence={result.get('confidence')}% | api={api_elapsed:.1f}s | total={total_elapsed:.1f}s")
@@ -470,9 +503,11 @@ async def chat_with_ai(message: str, history: list = None) -> str:
     full_prompt += f"\n\nUser: {message}\nAssistant:"
 
     from google import genai as google_genai
+    from google.genai import types as genai_types
     client = google_genai.Client(api_key=api_key)
     response = await client.aio.models.generate_content(
         model=GEMINI_MODEL,
-        contents=[{"parts": [{"text": full_prompt}]}]
+        contents=[{"parts": [{"text": full_prompt}]}],
+        config=genai_types.GenerateContentConfig(max_output_tokens=300)
     )
     return response.text.strip()

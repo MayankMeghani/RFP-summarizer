@@ -48,12 +48,11 @@ const WORKFLOW_STEPS = [
     icon: Settings,
     description: "One-time configuration by the administrator",
     steps: [
-      "Login with admin credentials (admin@axisindia.in / admin123)",
+      "Login with admin credentials (admin@verifier.com / admin123)",
       "Go to Product Types → create categories (e.g., Water Analyzer, Gas Analyzer)",
-      "Go to Products → add products under each type. Set the Tolerance Configuration (defect sensitivity, flow threshold, mA tolerance etc.)",
+      "Go to Products → add products under each type. Set the Tolerance Configuration (defect sensitivity, flow threshold, mA tolerance etc.) and define any product-specific Test Input Fields (e.g., sensor count, channel configuration)",
       "Go to Phases → create verification phases (e.g., Physical Setup, Wiring, Functional)",
-      "Go to Verification Steps → define each step with name, CV task type, pass criteria, and expected values",
-      "Go to Parameters → add measurement parameters (Chlorine mg/L, pH, Turbidity NTU)"
+      "Go to Verification Steps → define each step with name, CV task type, pass criteria, and expected values. Use Conditional Steps to show/hide steps based on input field values"
     ],
     tip: "Each product has its own Tolerance Configuration that controls how strict the AI is. Set 'defect_sensitivity' to 'lenient' if dust is causing false failures."
   },
@@ -78,8 +77,8 @@ const WORKFLOW_STEPS = [
     icon: Camera,
     description: "Step-by-step verification of assembled products",
     steps: [
-      "Login as QC Engineer (test_qc@axisindia.in / admin123)",
-      "Click 'Start New Test' → select Product → enter Serial Number and sensor count",
+      "Login as QC Engineer (qc@verifier.com / qc123)",
+      "Click 'Start New Test' → select Product → enter Serial Number, choose Power Supply (if applicable), and fill any product-specific input fields (e.g., sensor count, channel type)",
       "For each step: capture a photo using Camera or Upload from gallery",
       "The system checks image quality instantly (blur, dark, overexposed) — retake if needed",
       "Click 'Verify Step' → AI analyzes the image in background (15-30 seconds)",
@@ -102,7 +101,7 @@ const WORKFLOW_STEPS = [
       "AI Confidence: see confidence score distribution — steps with low AI confidence need more reference images",
       "Export to Excel: download all test data as XLSX with 3 sheets (Test Summary, Step Details, Step Pass Rates)",
       "Compare Tests: select 2+ tests to compare step-by-step results side by side",
-      "NOC Dashboard (Superadmin): view operation logs, step testing logs, and system-wide metrics"
+      "NOC Dashboard (Superadmin): view operation logs, step testing logs, system-wide metrics, and AI token usage per product/test"
     ],
     tip: "Export to Excel monthly for compliance records. Check Failure Trends weekly to catch assembly issues early."
   }

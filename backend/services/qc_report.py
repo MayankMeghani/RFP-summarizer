@@ -128,6 +128,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                 "observationType": obs_type,
                 "source": source,
                 "required": bool(row_def.get("required", False)),
+                "options": row_def.get("options") or None,
                 "_separator": row_def.get("separator", ", "),
                 "_columns": columns,
                 "_grid_config": grid_config,
