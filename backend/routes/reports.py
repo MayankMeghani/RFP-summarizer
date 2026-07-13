@@ -624,9 +624,10 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
     # Load product type + template
     report_template = None
     report_title = None
+    default_report_title = None
     session_field_mappings = {}
     report_header_config = None
-    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1, "name": 1, "model_name": 1, "report_name": 1})
+    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1, "name": 1, "model_name": 1})
     if product and product.get("product_type_id"):
         session_field_mappings = product.get("qc_session_mappings") or {}
         product_type = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0})
@@ -636,13 +637,12 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
             if report_template:
                 product_name = (product.get("name") or "").strip()
                 model_name = (product.get("model_name") or "").strip()
-                template_title = (report_template.get("title") or "Inspection Report").strip()
-                if product.get("report_name", "").strip():
-                    report_title = product["report_name"].strip()
-                else:
-                    prefix_parts = [p for p in [model_name, product_name] if p]
-                    prefix = " ".join(prefix_parts)
-                    report_title = f"{prefix} - {template_title}" if prefix else template_title
+                # Default title format: product_name - model_name - Inspection Report
+                prefix_parts = [p for p in [product_name, model_name] if p]
+                prefix = " - ".join(prefix_parts)
+                default_report_title = f"{prefix} - Inspection Report" if prefix else "Inspection Report"
+                # If user has already set a custom title, use that; otherwise use default
+                report_title = default_report_title
 
     # Auto-fill known keys from session data
     _AUTO_FILL = {
@@ -688,10 +688,15 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
         # - keep saved general_details (engineer may have filled them in)
         # - keep saved remarks and manually-entered observations for non-step_result rows
         # - always use freshly computed observation for step_result rows
+        # - keep saved report_title if user has customized it (different from default)
         if existing_report:
             saved_gd = existing_report.get("general_details") or {}
             merged_gd = {**general_details, **{k: v for k, v in saved_gd.items() if v}}
             general_details = merged_gd
+            # Check if user has customized the report title
+            saved_title = existing_report.get("report_title", "").strip()
+            if saved_title and saved_title != default_report_title:
+                report_title = saved_title
             saved_sections = existing_report.get("sections") or {}
             for sec_key, fresh_rows in sections.items():
                 saved_rows = saved_sections.get(sec_key, [])
@@ -1174,12 +1179,10 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
         # Always rebuild title from current product name + model name
         product_name = (product.get("name") or "").strip()
         product_model = (product.get("model_name") or "").strip()
-        template_title = (live_template.get("title") or saved_rt.get("title") or "Inspection Report").strip()
-        prefix_parts = [p for p in [product_model, product_name] if p]
-        prefix = " ".join(prefix_parts)
-        merged_rt["_report_title_override"] = f"{prefix} - {template_title}" if prefix else template_title
-        report_data = {**report_data, "report_template": merged_rt}
-
+# Don't regenerate the title
+        report_data["report_template"]["_report_title_override"] = (
+            report_data.get("report_title")
+        )
     try:
         from custom_qc_pdf_builder import build_custom_qc_report
         pdf_bytes = build_custom_qc_report(
@@ -1190,9 +1193,18 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
     except Exception as e:
         logger.error(f"[CustomQC] PDF generation failed for test {test_id[:8]}: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
-    serial = (session.get("serial_number") or test_id[:8]).replace('/', '-')
+    pdf_title = merged_rt.get("_report_title_override", "").strip() if product else ""
+    if not pdf_title:
+        pdf_title = report_data.get("report_title", "").strip()
+
+    if pdf_title:
+        filename = f"{pdf_title}.pdf".replace('/', '-').replace('\\', '-')
+    else:
+        serial = (session.get("serial_number") or test_id[:8]).replace('/', '-')
+        filename = f"custom_qc_report_{serial}.pdf"
+
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=custom_qc_report_{serial}.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
     )

@@ -476,10 +476,12 @@ export default function CustomQCReportPage() {
         { headers, responseType: "blob" }
       );
 
+      const filename = response.headers['content-disposition']?.split('filename=')[1]?.replace(/"/g, '') || `custom_qc_report_${testId}.pdf`;
+
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `custom_qc_report_${testId}.pdf`);
+      link.setAttribute("download", filename);
       document.body.appendChild(link);
       link.click();
       link.remove();
