@@ -434,7 +434,16 @@ def _build_grid_subsection(story, item, styles):
     story.append(Spacer(1, 10))
 
 
-def _build_section_table(story, section_label, section_title, items, styles, show_required_value_column=False):
+DEFAULT_COLUMN_LABELS = {
+    "particulars": "PARTICULARS",
+    "observation": "OBSERVATION",
+    "remarks": "REMARKS",
+    "required_value": "REQUIRED VALUE",
+}
+
+
+def _build_section_table(story, section_label, section_title, items, styles, show_required_value_column=False, column_labels=None):
+    labels = {**DEFAULT_COLUMN_LABELS, **(column_labels or {})}
     content_width = CONTENT_WIDTH
 
     sr_col       = 40
@@ -465,10 +474,10 @@ def _build_section_table(story, section_label, section_title, items, styles, sho
             req_val_col   = 0
             eff_parts_col = parts_col
 
-        hdr_row = [Paragraph("SR. NO.", col_hdr_style), Paragraph("PARTICULARS", col_hdr_style)]
+        hdr_row = [Paragraph("SR. NO.", col_hdr_style), Paragraph(labels["particulars"], col_hdr_style)]
         if show_required_value_column:
-            hdr_row.append(Paragraph("REQUIRED VALUE", col_hdr_style))
-        hdr_row += [Paragraph("OBSERVATION", col_hdr_style), Paragraph("REMARKS", col_hdr_style)]
+            hdr_row.append(Paragraph(labels["required_value"], col_hdr_style))
+        hdr_row += [Paragraph(labels["observation"], col_hdr_style), Paragraph(labels["remarks"], col_hdr_style)]
         table_data = [hdr_row]
 
         for item in regular_items:
@@ -768,7 +777,8 @@ def build_custom_qc_report(
             section_items = sections.get(section_key, [])
             label = section_labels[s_idx] if s_idx < 26 else str(s_idx + 1)
             show_req_val = bool(section_def.get("show_required_value_column", False))
-            _build_section_table(story, label, section_title, section_items, styles, show_req_val)
+            column_labels = section_def.get("column_labels") or None
+            _build_section_table(story, label, section_title, section_items, styles, show_req_val, column_labels)
     else:
         _build_section_table(story, "A", "MECHANICAL DETAILS & TEST",  report_data.get("mechanical", []),  styles)
         _build_section_table(story, "B", "ELECTRICAL DETAILS & TEST",  report_data.get("electrical", []),  styles)

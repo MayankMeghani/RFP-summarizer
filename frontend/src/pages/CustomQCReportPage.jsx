@@ -19,6 +19,13 @@ import {
   X,
 } from "lucide-react";
 
+const DEFAULT_COLUMN_LABELS = {
+  particulars: "PARTICULARS",
+  observation: "OBSERVATION",
+  remarks: "REMARKS",
+  required_value: "REQUIRED VALUE",
+};
+
 const OBSERVATION_SYMBOLS = [
   { value: "○", label: "○  No Defect" },
   { value: "×", label: "×  Defect found" },
@@ -213,6 +220,7 @@ export default function CustomQCReportPage() {
         title: sectionDef.title,
         backendKey: sectionDef.key,
         show_required_value_column: sectionDef.show_required_value_column ?? false,
+        column_labels: sectionDef.column_labels || null,
         rows: (apiSections[sectionDef.key] || []).map((row, idx) => {
           const obsType = row.observationType || sectionDef.rows?.[idx]?.observationType || "symbol";
           const gc = row.grid_config || sectionDef.rows?.[idx]?.grid_config || null;
@@ -500,6 +508,7 @@ export default function CustomQCReportPage() {
   const renderGridSection = (row, idx, sectionKey) => {
     const gc = row.grid_config;
     const showIndex = !!gc.show_index;
+    const lastColIdx = (gc.col_headers || []).length - 1;
     return (
     <div key={`grid-${sectionKey}-${idx}`} className="rounded-md border overflow-x-auto">
       {row.particulars && (
@@ -530,12 +539,37 @@ export default function CustomQCReportPage() {
                 )}
                 {(gridRow.defaults || []).map((defVal, cIdx) => {
                   const cellVal = rowVals[cIdx] !== undefined ? rowVals[cIdx] : (defVal ?? "");
+                  const isConfiguredCell = gc.configure_columns && cIdx === lastColIdx;
+                  const colType = isConfiguredCell ? (gridRow.cell_type || "text") : "text";
+                  const colSource = isConfiguredCell ? (gridRow.cell_source || "manual") : "manual";
+                  const isStatic = colSource === "static";
+                  if (colType === "symbol") {
+                    return (
+                      <td key={cIdx} className="border border-slate-300 px-1 py-0.5">
+                        <Select
+                          value={cellVal}
+                          disabled={isStatic}
+                          onValueChange={(val) => updateGridCell(sectionKey, idx, rIdx, cIdx, val)}
+                        >
+                          <SelectTrigger className={`h-7 text-xs border-0 ${isStatic ? "bg-muted text-muted-foreground" : "bg-transparent"}`}>
+                            <SelectValue placeholder="Select" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {OBSERVATION_SYMBOLS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </td>
+                    );
+                  }
                   return (
                     <td key={cIdx} className="border border-slate-300 px-1 py-0.5">
                       <Input
                         value={cellVal}
-                        onChange={(e) => updateGridCell(sectionKey, idx, rIdx, cIdx, e.target.value)}
-                        className="h-7 text-xs border-0 bg-transparent p-1 w-full min-w-[70px] text-center"
+                        disabled={isStatic}
+                        onChange={(e) => !isStatic && updateGridCell(sectionKey, idx, rIdx, cIdx, e.target.value)}
+                        className={`h-7 text-xs border-0 p-1 w-full min-w-[70px] text-center ${isStatic ? "bg-muted text-muted-foreground" : "bg-transparent"}`}
                         placeholder="—"
                       />
                     </td>
@@ -573,6 +607,7 @@ export default function CustomQCReportPage() {
     const regularRows = section.rows.filter((r) => r.observationType !== "grid");
     const gridRows = section.rows.filter((r) => r.observationType === "grid" && r.grid_config);
     const showReqVal = !!section.show_required_value_column;
+    const colLabels = { ...DEFAULT_COLUMN_LABELS, ...(section.column_labels || {}) };
 
     return (
     <Card key={sectionKey}>
@@ -588,10 +623,10 @@ export default function CustomQCReportPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[56px]">SR.</TableHead>
-                <TableHead className="w-[25%]">PARTICULARS</TableHead>
-                {showReqVal && <TableHead className="w-[15%]">REQ. VALUE</TableHead>}
-                <TableHead>OBSERVATION</TableHead>
-                <TableHead className="w-[22%]">REMARKS</TableHead>
+                <TableHead className="w-[25%]">{colLabels.particulars}</TableHead>
+                {showReqVal && <TableHead className="w-[15%]">{colLabels.required_value}</TableHead>}
+                <TableHead>{colLabels.observation}</TableHead>
+                <TableHead className="w-[22%]">{colLabels.remarks}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

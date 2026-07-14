@@ -392,8 +392,28 @@ export default function ProductsPage() {
 
             {/* QC Session Field Mappings */}
             {(() => {
+              // A "configure last column" grid expands into one virtual row per grid row whose
+              // last-column cell is source=session_field, mapped the same way as a normal row.
               const sessionFieldRows = (selectedType?.report_template?.sections || [])
-                .flatMap(s => (s.rows || []).filter(r => r.source === "session_field").map(r => ({ ...r, sectionLabel: s.label || s.key })));
+                .flatMap(s => (s.rows || []).flatMap(r => {
+                  if (r.observationType === "grid" && r.grid_config?.configure_columns) {
+                    const colHeaders = r.grid_config.col_headers || [];
+                    const lastColIdx = colHeaders.length - 1;
+                    const hdr = colHeaders[lastColIdx];
+                    return (r.grid_config.rows || []).flatMap((gridRow, gi) => {
+                      if (gridRow.cell_source !== "session_field") return [];
+                      return [{
+                        id: `${r.id}::c${lastColIdx}::r${gi}`,
+                        label: `${r.label || r.id} — ${hdr || `Col ${lastColIdx + 1}`} (Row ${gi + 1})`,
+                        sectionLabel: s.label || s.key,
+                      }];
+                    });
+                  }
+                  if (r.source === "session_field") {
+                    return [{ ...r, sectionLabel: s.label || s.key }];
+                  }
+                  return [];
+                }));
               if (!selectedType?.report_template || sessionFieldRows.length === 0) return null;
               const customFields = selectedType?.default_test_input_fields || [];
               const builtinFields = [

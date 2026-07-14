@@ -103,6 +103,16 @@ export default function StepsPage() {
     if (selectedProduct) { fetchSteps(selectedProduct); }
   }, [selectedProduct, fetchSteps]);
 
+  const normalizeStepCondition = (stepCondition) => {
+    if (!stepCondition) return null;
+    if (stepCondition.conditions) return stepCondition;
+    // legacy shape: a single {when_field, when_value} pair
+    if (stepCondition.when_field) {
+      return { conditions: [{ when_field: stepCondition.when_field, when_values: [stepCondition.when_value].filter(v => v !== undefined && v !== "") }] };
+    }
+    return null;
+  };
+
   const handleOpenDialog = (step = null) => {
     if (step) {
       setEditingStep(step);
@@ -123,7 +133,7 @@ export default function StepsPage() {
         qc_mappings: step.qc_mappings || (step.qc_mapping ? [step.qc_mapping] : []),
         conditional_expected_values: step.conditional_expected_values || [],
         ocr_validation: step.ocr_validation || null,
-        step_condition: step.step_condition || null,
+        step_condition: normalizeStepCondition(step.step_condition),
       });
     } else {
       setEditingStep(null);

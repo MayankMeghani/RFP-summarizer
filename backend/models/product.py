@@ -130,6 +130,10 @@ class StepQCMapping(BaseModel):
     section_key: str                       # matches QCReportSection.key
     row_id: str                            # matches QCReportRow.id
     extraction_key: Optional[str] = None  # for text rows: key to read from ai_analysis.detected_values
+    # Set when row_id refers to a "grid" row with grid_config.configure_columns enabled —
+    # targets one specific cell instead of the whole row (one step per grid row).
+    col_index: Optional[int] = None
+    grid_row_index: Optional[int] = None
 
 
 class ProductTypeCreate(BaseModel):

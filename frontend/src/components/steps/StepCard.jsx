@@ -48,14 +48,20 @@ export const StepCard = ({
                 >
                   {getPhaseLabel(step.phase, step.phase_id, step.phase_name)}
                 </Badge>
-                {step.step_condition?.when_field && (
-                  <Badge variant="outline" className="gap-1 text-orange-600 border-orange-400 bg-orange-50">
-                    <GitBranch className="w-3 h-3" />
-                    {productInputFields.find(f => f.key === step.step_condition.when_field)?.label || step.step_condition.when_field}
-                    {" = "}
-                    {step.step_condition.when_value}
-                  </Badge>
-                )}
+                {(() => {
+                  const conditions = step.step_condition?.conditions
+                    || (step.step_condition?.when_field ? [{ when_field: step.step_condition.when_field, when_values: [step.step_condition.when_value] }] : []);
+                  const summary = conditions
+                    .filter(c => c.when_field && (c.when_values || []).filter(Boolean).length > 0)
+                    .map(c => `${productInputFields.find(f => f.key === c.when_field)?.label || c.when_field} = ${(c.when_values || []).filter(Boolean).join("/")}`)
+                    .join(" AND ");
+                  return summary ? (
+                    <Badge variant="outline" className="gap-1 text-orange-600 border-orange-400 bg-orange-50">
+                      <GitBranch className="w-3 h-3" />
+                      {summary}
+                    </Badge>
+                  ) : null;
+                })()}
               </CardTitle>
               <CardDescription className="mt-1">{step.cv_task}</CardDescription>
             </div>
@@ -107,26 +113,38 @@ export const StepCard = ({
                   </pre>
                 </div>
               )}
-              {step.step_condition?.when_field && (
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground flex items-center gap-1">
-                    <GitBranch className="w-3.5 h-3.5 text-orange-500" />
-                    Step Condition
-                  </p>
-                  <div className="mt-1 flex items-center gap-2 text-sm">
-                    <span className="font-medium">
-                      {productInputFields.find(f => f.key === step.step_condition.when_field)?.label || step.step_condition.when_field}
-                    </span>
-                    <span className="text-muted-foreground">=</span>
-                    <Badge variant="secondary" className="font-mono text-xs">
-                      {step.step_condition.when_value}
-                    </Badge>
+              {(() => {
+                const conditions = step.step_condition?.conditions
+                  || (step.step_condition?.when_field ? [{ when_field: step.step_condition.when_field, when_values: [step.step_condition.when_value] }] : []);
+                const activeConditions = conditions.filter(c => c.when_field && (c.when_values || []).filter(Boolean).length > 0);
+                if (activeConditions.length === 0) return null;
+                return (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground flex items-center gap-1">
+                      <GitBranch className="w-3.5 h-3.5 text-orange-500" />
+                      Step Condition
+                    </p>
+                    <div className="mt-1 space-y-1">
+                      {activeConditions.map((c, idx) => (
+                        <div key={idx} className="flex items-center gap-2 text-sm flex-wrap">
+                          <span className="font-medium">
+                            {productInputFields.find(f => f.key === c.when_field)?.label || c.when_field}
+                          </span>
+                          <span className="text-muted-foreground">=</span>
+                          {(c.when_values || []).filter(Boolean).map((v) => (
+                            <Badge key={v} variant="secondary" className="font-mono text-xs">
+                              {v}
+                            </Badge>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      This step is only included when every condition above is met at test creation.
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    This step is only included when the above condition is met at test creation.
-                  </p>
-                </div>
-              )}
+                );
+              })()}
             </div>
             <div>
               <div className="flex items-center justify-between mb-2">

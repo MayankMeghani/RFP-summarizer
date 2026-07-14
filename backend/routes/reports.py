@@ -705,8 +705,32 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
                     # Always keep remarks from saved
                     if saved_row.get("remarks"):
                         fresh_row["remarks"] = saved_row["remarks"]
-                    # For non-step_result rows keep saved observation if engineer filled it
-                    if fresh_row.get("source") != "step_result" and saved_row.get("observation"):
+
+                    grid_cfg = fresh_row.get("grid_config")
+                    is_configured_grid = (
+                        fresh_row.get("observationType") == "grid" and grid_cfg and grid_cfg.get("configure_columns")
+                        and isinstance(fresh_row.get("observation"), list) and isinstance(saved_row.get("observation"), list)
+                    )
+                    if is_configured_grid:
+                        # Per-cell merge: ai/session_field cells are recomputed fresh every time,
+                        # but whatever the engineer typed into static/manual cells is preserved.
+                        # Only the last column can be individually configured per row; every other
+                        # column is always static/manual (a plain pre-filled default).
+                        grid_rows_cfg = grid_cfg.get("rows") or []
+                        last_col_idx = len(grid_cfg.get("col_headers") or []) - 1
+                        saved_obs = saved_row["observation"]
+                        for gi, fresh_grid_row in enumerate(fresh_row["observation"]):
+                            saved_grid_row = saved_obs[gi] if gi < len(saved_obs) else []
+                            cell_cfg = grid_rows_cfg[gi] if gi < len(grid_rows_cfg) else {}
+                            row_cell_source = cell_cfg.get("cell_source") or "manual"
+                            for gj in range(len(fresh_grid_row)):
+                                col_source = row_cell_source if gj == last_col_idx else "static"
+                                if col_source in ("manual", "static"):
+                                    saved_val = saved_grid_row[gj] if gj < len(saved_grid_row) else None
+                                    if saved_val:
+                                        fresh_grid_row[gj] = saved_val
+                    # For non-step_result rows (and legacy/non-configured grids) keep saved observation if engineer filled it
+                    elif fresh_row.get("source") != "step_result" and saved_row.get("observation"):
                         fresh_row["observation"] = saved_row["observation"]
 
         report_data = {

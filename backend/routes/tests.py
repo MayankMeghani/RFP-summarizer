@@ -54,15 +54,33 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
 
     merged_custom_values = dict(session.custom_values or {})
 
-    # Filter out conditional steps whose condition isn't met by the provided custom_values or power_supply
+    # Filter out conditional steps whose condition isn't met by the provided custom_values or power_supply.
+    # step_condition.conditions is a list of {when_field, when_values}; a step is included when EVERY
+    # condition's field matches ANY of that condition's values (AND across conditions, OR within values).
     custom_vals = {**merged_custom_values}
     if session.power_supply:
         custom_vals["power_supply"] = session.power_supply
-    steps = [
-        s for s in steps
-        if not s.get("step_condition") or not s["step_condition"].get("when_field")
-        or str(custom_vals.get(s["step_condition"]["when_field"], "")) == str(s["step_condition"].get("when_value", ""))
-    ]
+
+    def _step_condition_matches(step_condition):
+        if not step_condition:
+            return True
+        conditions = step_condition.get("conditions")
+        if conditions is None:
+            # legacy shape: a single {when_field, when_value} pair
+            when_field = step_condition.get("when_field", "")
+            if not when_field:
+                return True
+            conditions = [{"when_field": when_field, "when_values": [step_condition.get("when_value", "")]}]
+        for condition in conditions:
+            when_field = condition.get("when_field", "")
+            if not when_field:
+                continue
+            allowed_values = {str(v) for v in (condition.get("when_values") or [])}
+            if allowed_values and str(custom_vals.get(when_field, "")) not in allowed_values:
+                return False
+        return True
+
+    steps = [s for s in steps if _step_condition_matches(s.get("step_condition"))]
     if not steps:
         raise HTTPException(status_code=400, detail="No verification steps are applicable for the selected configuration.")
 

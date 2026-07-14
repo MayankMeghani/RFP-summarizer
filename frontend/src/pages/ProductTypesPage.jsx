@@ -45,6 +45,25 @@ const getIconComponent = (iconName) => {
   return iconOption ? iconOption.icon : Layers;
 };
 
+const OBSERVATION_TYPE_OPTIONS = [
+  { value: "symbol", label: "Pass/Fail" },
+  { value: "text", label: "Text" },
+];
+
+const SOURCE_OPTIONS = [
+  { value: "step_result", label: "AI Extracted", desc: "Auto-filled from AI analysis of a mapped step" },
+  { value: "session_field", label: "Test Input", desc: "Filled by engineer before starting the test" },
+  { value: "static", label: "Fixed Value", desc: "Always shows the same value in every report" },
+  { value: "manual", label: "Manual Entry", desc: "QC engineer fills in at report time" },
+];
+
+const DEFAULT_COLUMN_LABELS = {
+  particulars: "PARTICULARS",
+  observation: "OBSERVATION",
+  remarks: "REMARKS",
+  required_value: "REQUIRED VALUE",
+};
+
 const normalizeTemplateRow = (row, sectionKey, idx) => ({
   id: row.id || `${sectionKey}_r${String(idx + 1).padStart(2, "0")}`,
   label: row.label || row.particulars || "",
@@ -93,8 +112,11 @@ const makeNewRow = (sectionKey, existingRows) => ({
 const makeDefaultGrid = (rows, cols) => ({
   col_headers: Array.from({ length: cols }, (_, i) => `Column ${i + 1}`),
   show_index: false,
+  configure_columns: false,
   rows: Array.from({ length: rows }, () => ({
     defaults: Array(cols).fill(""),
+    cell_type: "text",
+    cell_source: "manual",
   })),
 });
 
@@ -104,6 +126,8 @@ const resizeGrid = (gc, newRows, newCols) => {
     const existing = gc.rows?.[i];
     return {
       defaults: Array.from({ length: newCols }, (_, j) => existing?.defaults?.[j] ?? ""),
+      cell_type: existing?.cell_type || "text",
+      cell_source: existing?.cell_source || "manual",
     };
   });
   return { ...gc, col_headers, rows };
@@ -886,16 +910,6 @@ export default function ProductTypesPage() {
                             placeholder="Section title"
                             className="h-7 text-sm flex-1"
                           />
-                          <Input
-                            value={section.key}
-                            onChange={(e) => {
-                              const updated = [...formData.report_template.sections];
-                              updated[sIdx] = { ...updated[sIdx], key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") };
-                              setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
-                            }}
-                            placeholder="key"
-                            className="h-7 text-xs font-mono w-28"
-                          />
                           <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
                             <Switch
                               checked={!!section.show_required_value_column}
@@ -917,6 +931,27 @@ export default function ProductTypesPage() {
                           >
                             <X className="w-3 h-3" />
                           </Button>
+                        </div>
+
+                        {/* Column headings — customize the fixed PARTICULARS/OBSERVATION/REMARKS labels for this section */}
+                        <div className="flex items-center gap-2 flex-wrap pl-1">
+                          <span className="text-xs text-muted-foreground shrink-0">Column headings:</span>
+                          {["particulars", "observation", "remarks", ...(section.show_required_value_column ? ["required_value"] : [])].map((field) => (
+                            <Input
+                              key={field}
+                              value={section.column_labels?.[field] ?? DEFAULT_COLUMN_LABELS[field]}
+                              onChange={(e) => {
+                                const updated = [...formData.report_template.sections];
+                                updated[sIdx] = {
+                                  ...updated[sIdx],
+                                  column_labels: { ...DEFAULT_COLUMN_LABELS, ...updated[sIdx].column_labels, [field]: e.target.value },
+                                };
+                                setFormData({ ...formData, report_template: { ...formData.report_template, sections: updated } });
+                              }}
+                              placeholder={DEFAULT_COLUMN_LABELS[field]}
+                              className="h-6 text-xs w-32"
+                            />
+                          ))}
                         </div>
 
                         {/* Rows */}
@@ -951,8 +986,9 @@ export default function ProductTypesPage() {
                               >
                                 <SelectTrigger className="h-7 w-[110px] text-xs shrink-0"><SelectValue /></SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="symbol">Pass/Fail</SelectItem>
-                                  <SelectItem value="text">Text</SelectItem>
+                                  {OBSERVATION_TYPE_OPTIONS.map((opt) => (
+                                    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                                  ))}
                                   <SelectItem value="grid">Grid</SelectItem>
                                 </SelectContent>
                               </Select>
@@ -963,30 +999,14 @@ export default function ProductTypesPage() {
                               >
                                 <SelectTrigger className="h-7 w-[140px] text-xs shrink-0"><SelectValue /></SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="step_result">
-                                    <div>
-                                      <div className="font-medium">AI Extracted</div>
-                                      <div className="text-xs text-muted-foreground">Auto-filled from AI analysis of a mapped step</div>
-                                    </div>
-                                  </SelectItem>
-                                  <SelectItem value="session_field">
-                                    <div>
-                                      <div className="font-medium">Test Input</div>
-                                      <div className="text-xs text-muted-foreground">Filled by engineer before starting the test</div>
-                                    </div>
-                                  </SelectItem>
-                                  <SelectItem value="static">
-                                    <div>
-                                      <div className="font-medium">Fixed Value</div>
-                                      <div className="text-xs text-muted-foreground">Always shows the same value in every report</div>
-                                    </div>
-                                  </SelectItem>
-                                  <SelectItem value="manual">
-                                    <div>
-                                      <div className="font-medium">Manual Entry</div>
-                                      <div className="text-xs text-muted-foreground">QC engineer fills in at report time</div>
-                                    </div>
-                                  </SelectItem>
+                                  {SOURCE_OPTIONS.map((opt) => (
+                                    <SelectItem key={opt.value} value={opt.value}>
+                                      <div>
+                                        <div className="font-medium">{opt.label}</div>
+                                        <div className="text-xs text-muted-foreground">{opt.desc}</div>
+                                      </div>
+                                    </SelectItem>
+                                  ))}
                                 </SelectContent>
                               </Select>
                               <Button
@@ -1033,10 +1053,21 @@ export default function ProductTypesPage() {
                                       />
                                       <span className="text-xs text-muted-foreground">Index</span>
                                     </label>
+                                    <label className="flex items-center gap-1 ml-2 cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={!!row.grid_config?.configure_columns}
+                                        onChange={(e) => updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, configure_columns: e.target.checked } })}
+                                        className="w-3 h-3"
+                                      />
+                                      <span className="text-xs text-muted-foreground">Configure last column</span>
+                                    </label>
                                   </div>
 
                                   {/* Grid editor table */}
-                                  {row.grid_config && (
+                                  {row.grid_config && (() => {
+                                    const lastColIdx = (row.grid_config.col_headers || []).length - 1;
+                                    return (
                                     <div className="overflow-x-auto rounded border bg-background">
                                       <table className="text-xs border-collapse w-full">
                                         <thead>
@@ -1056,6 +1087,9 @@ export default function ProductTypesPage() {
                                                   placeholder={`Col ${cIdx + 1}`}
                                                   className="h-6 text-xs border-0 bg-transparent p-0 font-medium min-w-[80px]"
                                                 />
+                                                {row.grid_config.configure_columns && cIdx === lastColIdx && (
+                                                  <span className="block text-[10px] text-amber-600 font-normal mt-0.5">per-row configured</span>
+                                                )}
                                               </th>
                                             ))}
                                           </tr>
@@ -1066,29 +1100,79 @@ export default function ProductTypesPage() {
                                               {row.grid_config.show_index && (
                                                 <td className="border-r border-b px-2 py-1 text-center text-muted-foreground w-8">{rI + 1}</td>
                                               )}
-                                              {(gridRow.defaults || []).map((defVal, cI) => (
-                                                <td key={cI} className="border-r border-b px-1 py-1">
-                                                  <Input
-                                                    value={defVal || ""}
-                                                    onChange={(e) => {
-                                                      const rows = [...row.grid_config.rows];
-                                                      const defaults = [...(rows[rI].defaults || [])];
-                                                      defaults[cI] = e.target.value;
-                                                      rows[rI] = { ...rows[rI], defaults };
-                                                      updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
-                                                    }}
-                                                    placeholder="default…"
-                                                    className="h-6 text-xs border-0 bg-transparent p-0 min-w-[60px]"
-                                                  />
-                                                </td>
-                                              ))}
+                                              {(gridRow.defaults || []).map((defVal, cI) => {
+                                                if (row.grid_config.configure_columns && cI === lastColIdx) {
+                                                  const cellType = gridRow.cell_type || "text";
+                                                  const cellSource = gridRow.cell_source || "manual";
+                                                  const updateCell = (changes) => {
+                                                    const rows = [...row.grid_config.rows];
+                                                    rows[rI] = { ...rows[rI], ...changes };
+                                                    updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
+                                                  };
+                                                  return (
+                                                    <td key={cI} className="border-r border-b px-1 py-1 space-y-1 min-w-[110px]">
+                                                      <Select value={cellType} onValueChange={(val) => updateCell({ cell_type: val })}>
+                                                        <SelectTrigger className="h-6 w-full text-xs"><SelectValue /></SelectTrigger>
+                                                        <SelectContent>
+                                                          {OBSERVATION_TYPE_OPTIONS.map((opt) => (
+                                                            <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                                                          ))}
+                                                        </SelectContent>
+                                                      </Select>
+                                                      <Select value={cellSource} onValueChange={(val) => updateCell({ cell_source: val })}>
+                                                        <SelectTrigger className="h-6 w-full text-xs"><SelectValue /></SelectTrigger>
+                                                        <SelectContent>
+                                                          {SOURCE_OPTIONS.map((opt) => (
+                                                            <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                                                          ))}
+                                                        </SelectContent>
+                                                      </Select>
+                                                      {cellSource === "step_result" ? (
+                                                        <span className="block text-xs text-muted-foreground italic px-1 truncate">Set via step mapping</span>
+                                                      ) : cellSource === "session_field" ? (
+                                                        <span className="block text-xs text-muted-foreground italic px-1 truncate">Set via product session fields</span>
+                                                      ) : (
+                                                        <Input
+                                                          value={defVal || ""}
+                                                          onChange={(e) => {
+                                                            const rows = [...row.grid_config.rows];
+                                                            const defaults = [...(rows[rI].defaults || [])];
+                                                            defaults[cI] = e.target.value;
+                                                            rows[rI] = { ...rows[rI], defaults };
+                                                            updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
+                                                          }}
+                                                          placeholder="default…"
+                                                          className="h-6 text-xs border rounded p-1 min-w-[90px]"
+                                                        />
+                                                      )}
+                                                    </td>
+                                                  );
+                                                }
+                                                return (
+                                                  <td key={cI} className="border-r border-b px-1 py-1">
+                                                    <Input
+                                                      value={defVal || ""}
+                                                      onChange={(e) => {
+                                                        const rows = [...row.grid_config.rows];
+                                                        const defaults = [...(rows[rI].defaults || [])];
+                                                        defaults[cI] = e.target.value;
+                                                        rows[rI] = { ...rows[rI], defaults };
+                                                        updateRow(sIdx, rIdx, { grid_config: { ...row.grid_config, rows } });
+                                                      }}
+                                                      placeholder="default…"
+                                                      className="h-6 text-xs border-0 bg-transparent p-0 min-w-[60px]"
+                                                    />
+                                                  </td>
+                                                );
+                                              })}
                                             </tr>
                                           ))}
                                         </tbody>
                                       </table>
                                     </div>
-                                  )}
-                                  <p className="text-xs text-muted-foreground">Pre-fill default values in the grid. Empty cells → QC engineer fills at report time.</p>
+                                    );
+                                  })()}
+                                  <p className="text-xs text-muted-foreground">Pre-fill default values in the grid. Empty cells → QC engineer fills at report time. "Configure last column" lets you set each row's Type/Source individually for the last column, just like a normal row.</p>
                                 </div>
                               ) : (row.source || "step_result") === "step_result" ? (
                                 <div className="flex items-center gap-1.5">
@@ -1172,7 +1256,7 @@ export default function ProductTypesPage() {
                           const sections = [...(formData.report_template.sections || [])];
                           const letter = String.fromCharCode(65 + sections.length);
                           const key = `section_${letter.toLowerCase()}`;
-                          sections.push({ key, title: `Section ${letter}`, rows: [makeNewRow(key, [])] });
+                          sections.push({ key, title: `Section ${letter}`, column_labels: { ...DEFAULT_COLUMN_LABELS }, rows: [makeNewRow(key, [])] });
                           setFormData({ ...formData, report_template: { ...formData.report_template, sections } });
                         }}
                       >
