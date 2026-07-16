@@ -53,7 +53,11 @@ export const StepCard = ({
                     || (step.step_condition?.when_field ? [{ when_field: step.step_condition.when_field, when_values: [step.step_condition.when_value] }] : []);
                   const summary = conditions
                     .filter(c => c.when_field && (c.when_values || []).filter(Boolean).length > 0)
-                    .map(c => `${productInputFields.find(f => f.key === c.when_field)?.label || c.when_field} = ${(c.when_values || []).filter(Boolean).join("/")}`)
+                    .map(c => {
+                      const field = productInputFields.find(f => f.key === c.when_field);
+                      const label = field ? field.label : `${c.when_field} (deleted)`;
+                      return `${label} = ${(c.when_values || []).filter(Boolean).join("/")}`;
+                    })
                     .join(" AND ");
                   return summary ? (
                     <Badge variant="outline" className="gap-1 text-orange-600 border-orange-400 bg-orange-50">
@@ -125,10 +129,12 @@ export const StepCard = ({
                       Step Condition
                     </p>
                     <div className="mt-1 space-y-1">
-                      {activeConditions.map((c, idx) => (
+                      {activeConditions.map((c, idx) => {
+                        const field = productInputFields.find(f => f.key === c.when_field);
+                        return (
                         <div key={idx} className="flex items-center gap-2 text-sm flex-wrap">
-                          <span className="font-medium">
-                            {productInputFields.find(f => f.key === c.when_field)?.label || c.when_field}
+                          <span className={field ? "font-medium" : "font-medium text-destructive"}>
+                            {field ? field.label : `${c.when_field} (field no longer exists)`}
                           </span>
                           <span className="text-muted-foreground">=</span>
                           {(c.when_values || []).filter(Boolean).map((v) => (
@@ -137,7 +143,8 @@ export const StepCard = ({
                             </Badge>
                           ))}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
                       This step is only included when every condition above is met at test creation.

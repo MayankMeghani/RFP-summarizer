@@ -97,9 +97,39 @@ export default function ProductsPage() {
     fetchData();
   }, [fetchData]);
 
+  const BUILTIN_SESSION_FIELD_KEYS = ["serial_number", "tester_name", "power_supply"];
+
+  // Drop allowed-option values that no longer exist on the field, and entries for fields
+  // that no longer exist at all — keeps saved config from carrying stale options/fields forward.
+  const reconcileFieldOptionConfig = (liveType, oldConfig) => {
+    const config = {};
+    for (const f of (liveType?.default_test_input_fields || [])) {
+      if (f.type === "select" && f.options?.length > 0) {
+        const previouslyAllowed = oldConfig?.[f.key];
+        config[f.key] = previouslyAllowed
+          ? previouslyAllowed.filter(opt => f.options.includes(opt))
+          : [...f.options];
+      }
+    }
+    return config;
+  };
+
+  // Drop mappings pointing at a custom field key that no longer exists on the live type.
+  const reconcileQcSessionMappings = (liveType, oldMappings) => {
+    const liveKeys = new Set((liveType?.default_test_input_fields || []).map(f => f.key));
+    const next = {};
+    for (const [rowId, fieldKey] of Object.entries(oldMappings || {})) {
+      if (BUILTIN_SESSION_FIELD_KEYS.includes(fieldKey) || liveKeys.has(fieldKey)) {
+        next[rowId] = fieldKey;
+      }
+    }
+    return next;
+  };
+
   const handleOpenDialog = (product = null) => {
     if (product) {
       setEditingProduct(product);
+      const liveType = productTypes.find(t => t.id === product.product_type_id);
       setFormData({
         name: product.name,
         model_name: product.model_name || "",
@@ -107,10 +137,10 @@ export default function ProductsPage() {
         description: product.description,
         product_type_id: product.product_type_id || "",
         power_options: product.power_options || null,
-        test_input_fields: product.test_input_fields || [],
-        field_option_config: product.field_option_config || {},
+        test_input_fields: liveType?.default_test_input_fields || [],
+        field_option_config: reconcileFieldOptionConfig(liveType, product.field_option_config),
         tolerance_config: product.tolerance_config || { ...defaultTolerance },
-        qc_session_mappings: product.qc_session_mappings || {},
+        qc_session_mappings: reconcileQcSessionMappings(liveType, product.qc_session_mappings),
       });
     } else {
       setEditingProduct(null);

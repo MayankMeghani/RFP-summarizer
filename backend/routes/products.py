@@ -57,9 +57,57 @@ async def update_product_type(type_id: str, product_type: ProductTypeCreate, use
     update_fields = product_type.model_dump()
     update_fields["status"] = existing.get("status", "draft")
 
+    old_keys = {f.get("key") for f in (existing.get("default_test_input_fields") or [])}
+    new_fields = update_fields.get("default_test_input_fields") or []
+    removed_keys = old_keys - {f.get("key") for f in new_fields}
+
     await db.product_types.update_one({"id": type_id}, {"$set": update_fields})
+
+    if removed_keys:
+        await _prune_removed_field_references(type_id, removed_keys, new_fields)
+
     updated = await db.product_types.find_one({"id": type_id}, {"_id": 0})
     return ProductTypeResponse(**updated)
+
+
+async def _prune_removed_field_references(type_id: str, removed_keys: set, current_fields: list):
+    """When test-input fields are removed from a product type, strip stale references to them
+    from products' field_option_config/qc_session_mappings/test_input_fields and from
+    verification_steps' step_condition — nothing else ever cleans these up, so they'd otherwise
+    linger forever and silently reference fields that no longer exist."""
+    products = await db.products.find({"product_type_id": type_id}, {"_id": 0}).to_list(1000)
+    for p in products:
+        field_option_config = {k: v for k, v in (p.get("field_option_config") or {}).items() if k not in removed_keys}
+        qc_session_mappings = {k: v for k, v in (p.get("qc_session_mappings") or {}).items() if v not in removed_keys}
+        await db.products.update_one(
+            {"id": p["id"]},
+            {"$set": {
+                "field_option_config": field_option_config,
+                "qc_session_mappings": qc_session_mappings,
+                "test_input_fields": current_fields,
+            }}
+        )
+
+    product_ids = [p["id"] for p in products]
+    if not product_ids:
+        return
+
+    steps = await db.verification_steps.find({"product_id": {"$in": product_ids}}, {"_id": 0}).to_list(1000)
+    for s in steps:
+        step_condition = s.get("step_condition")
+        if not step_condition:
+            continue
+        conditions = step_condition.get("conditions")
+        if conditions is None:
+            # legacy shape: {"when_field": ..., "when_value": ...} directly on step_condition
+            if step_condition.get("when_field") in removed_keys:
+                await db.verification_steps.update_one({"id": s["id"]}, {"$set": {"step_condition": None}})
+            continue
+        kept = [c for c in conditions if c.get("when_field") not in removed_keys]
+        if len(kept) == len(conditions):
+            continue
+        new_condition = {**step_condition, "conditions": kept} if kept else None
+        await db.verification_steps.update_one({"id": s["id"]}, {"$set": {"step_condition": new_condition}})
 
 
 @router.delete("/product-types/{type_id}")

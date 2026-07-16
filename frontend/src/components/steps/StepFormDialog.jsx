@@ -529,6 +529,11 @@ export const StepFormDialog = ({
                                 <X className="w-3 h-3" />
                               </Button>
                             </div>
+                            {cond.when_field && !field && (
+                              <p className="text-xs text-destructive">
+                                ⚠ Field "{cond.when_field}" no longer exists on this product type — pick a different field.
+                              </p>
+                            )}
                             {(cond.when_values || []).length > 0 && (
                               <div className="flex flex-wrap gap-1">
                                 {cond.when_values.map((v) => (

@@ -178,6 +178,7 @@ export default function ProductTypesPage() {
   const [showBranding, setShowBranding] = useState(false);
   const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
   const [newFieldOption, setNewFieldOption] = useState("");
+  const [editingFieldIdx, setEditingFieldIdx] = useState(null);
   const [newPower, setNewPower] = useState("");
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -215,6 +216,7 @@ export default function ProductTypesPage() {
       });
       setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
       setNewFieldOption("");
+      setEditingFieldIdx(null);
       setShowReportTemplate(!!type.report_template);
       setShowBranding(false);
     } else {
@@ -234,6 +236,7 @@ export default function ProductTypesPage() {
       });
       setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
       setNewFieldOption("");
+      setEditingFieldIdx(null);
       setShowReportTemplate(false);
       setShowBranding(false);
     }
@@ -489,7 +492,10 @@ export default function ProductTypesPage() {
                 {formData.default_test_input_fields.length > 0 && (
                   <div className="space-y-2">
                     {formData.default_test_input_fields.map((field, idx) => (
-                      <div key={idx} className="flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
+                      <div
+                        key={idx}
+                        className={`flex items-center gap-2 rounded-lg px-3 py-2 ${editingFieldIdx === idx ? "bg-primary/10 ring-1 ring-primary" : "bg-muted/50"}`}
+                      >
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium truncate">{field.label}</p>
                           <p className="text-xs text-muted-foreground font-mono flex items-center gap-1.5 flex-wrap">
@@ -500,12 +506,33 @@ export default function ProductTypesPage() {
                         </div>
                         <Button
                           type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
-                          onClick={() =>
+                          onClick={() => {
+                            setNewField({
+                              label: field.label,
+                              type: field.type,
+                              required: !!field.required,
+                              placeholder: field.placeholder || "",
+                              options: field.options || [],
+                            });
+                            setNewFieldOption("");
+                            setEditingFieldIdx(idx);
+                          }}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </Button>
+                        <Button
+                          type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0"
+                          onClick={() => {
                             setFormData({
                               ...formData,
                               default_test_input_fields: formData.default_test_input_fields.filter((_, i) => i !== idx),
-                            })
-                          }
+                            });
+                            if (editingFieldIdx === idx) {
+                              setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+                              setNewFieldOption("");
+                              setEditingFieldIdx(null);
+                            }
+                          }}
                         >
                           <X className="w-3 h-3" />
                         </Button>
@@ -597,29 +624,63 @@ export default function ProductTypesPage() {
                     />
                     <Label className="text-xs">Required field</Label>
                   </div>
-                  <Button
-                    type="button" variant="outline" size="sm"
-                    onClick={() => {
-                      if (!newField.label.trim()) return;
-                      if (newField.type === "select" && newField.options.length < 2) {
-                        toast.error("Select fields need at least 2 options");
-                        return;
-                      }
-                      const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-                      if (formData.default_test_input_fields.some(f => f.key === key)) {
-                        toast.error("A field with this label already exists");
-                        return;
-                      }
-                      setFormData({
-                        ...formData,
-                        default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }],
-                      });
-                      setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
-                      setNewFieldOption("");
-                    }}
-                  >
-                    <Plus className="w-3 h-3 mr-1" /> Add Field
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    {editingFieldIdx !== null && (
+                      <Button
+                        type="button" variant="ghost" size="sm"
+                        onClick={() => {
+                          setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+                          setNewFieldOption("");
+                          setEditingFieldIdx(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    )}
+                    <Button
+                      type="button" variant="outline" size="sm"
+                      onClick={() => {
+                        if (!newField.label.trim()) return;
+                        if (newField.type === "select" && newField.options.length < 2) {
+                          toast.error("Select fields need at least 2 options");
+                          return;
+                        }
+                        const otherFields = editingFieldIdx !== null
+                          ? formData.default_test_input_fields.filter((_, i) => i !== editingFieldIdx)
+                          : formData.default_test_input_fields;
+
+                        if (editingFieldIdx !== null) {
+                          // Key is preserved on edit — it's the stable identifier other data
+                          // (field_option_config, qc_session_mappings, step conditions) references,
+                          // and shouldn't change just because the label text was edited.
+                          const key = formData.default_test_input_fields[editingFieldIdx].key;
+                          const updatedFields = formData.default_test_input_fields.map((f, i) =>
+                            i === editingFieldIdx ? { ...newField, key } : f
+                          );
+                          setFormData({ ...formData, default_test_input_fields: updatedFields });
+                        } else {
+                          const key = newField.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+                          if (otherFields.some(f => f.key === key)) {
+                            toast.error("A field with this label already exists");
+                            return;
+                          }
+                          setFormData({
+                            ...formData,
+                            default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }],
+                          });
+                        }
+                        setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+                        setNewFieldOption("");
+                        setEditingFieldIdx(null);
+                      }}
+                    >
+                      {editingFieldIdx !== null ? (
+                        <><Pencil className="w-3 h-3 mr-1" /> Update Field</>
+                      ) : (
+                        <><Plus className="w-3 h-3 mr-1" /> Add Field</>
+                      )}
+                    </Button>
+                  </div>
                 </div>
               </div>
 

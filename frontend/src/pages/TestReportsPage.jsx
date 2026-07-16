@@ -342,6 +342,7 @@ export default function TestReportsPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Serial #</TableHead>
+                    <TableHead>PO Number</TableHead>
                     <TableHead>Product</TableHead>
                     <TableHead>Tester</TableHead>
                     <TableHead>Status</TableHead>
@@ -355,6 +356,9 @@ export default function TestReportsPage() {
                     <TableRow key={test.id} data-testid={`test-row-${test.id.slice(0,8)}`}>
                       <TableCell className="font-mono font-medium">
                         {test.serial_number || test.id.slice(0, 8)}
+                      </TableCell>
+                      <TableCell className="font-mono text-sm">
+                        {test.custom_qc_report?.general_details?.customer_po_wo || "—"}
                       </TableCell>
                       <TableCell>
                         <div>

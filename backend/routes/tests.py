@@ -84,9 +84,12 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
     if not steps:
         raise HTTPException(status_code=400, detail="No verification steps are applicable for the selected configuration.")
 
-    # Guard: ensure required test_input_fields are provided
+    # Guard: ensure required test_input_fields are provided. Validate against the product
+    # type's live field list, not the product's stored copy, so this can't diverge from what
+    # the tester's form (which also reads live fields) actually shows.
+    product_type = await db.product_types.find_one({"id": product.get("product_type_id")}, {"_id": 0})
     required_input_fields = [
-        f for f in (product.get("test_input_fields") or [])
+        f for f in ((product_type or {}).get("default_test_input_fields") or [])
         if f.get("required")
     ]
     if required_input_fields:

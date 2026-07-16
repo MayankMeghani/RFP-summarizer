@@ -8,8 +8,9 @@ import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../components/ui/command";
 import {
   Play,
   CheckCircle2,
@@ -17,6 +18,7 @@ import {
   Clock,
   FileText,
   ArrowRight,
+  ChevronsUpDown,
   Plus,
   Droplets,
   Zap,
@@ -48,6 +50,8 @@ export default function TesterDashboard() {
   const [loading, setLoading] = useState(true);
   const [showNewTest, setShowNewTest] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [testStep, setTestStep] = useState("product"); // "product" | "details"
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
   
   const [newTest, setNewTest] = useState({
     product_id: "",
@@ -183,7 +187,13 @@ export default function TesterDashboard() {
           <p className="text-muted-foreground">Start a new verification or continue your tests</p>
         </div>
         
-        <Dialog open={showNewTest} onOpenChange={setShowNewTest}>
+        <Dialog
+          open={showNewTest}
+          onOpenChange={(open) => {
+            setShowNewTest(open);
+            if (open) setTestStep("product");
+          }}
+        >
           <DialogTrigger asChild>
             <Button size="lg" className="gap-2" data-testid="start-new-test-btn">
               <Plus className="w-5 h-5" />
@@ -193,37 +203,95 @@ export default function TesterDashboard() {
           <DialogContent className="sm:max-w-[500px] max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Start New Verification Test</DialogTitle>
-              <DialogDescription>Configure the product and parameters for verification</DialogDescription>
+              <DialogDescription>
+                {testStep === "product"
+                  ? "Choose which product you're verifying"
+                  : `Verification parameters for ${selectedProduct?.name || "the selected product"}`}
+              </DialogDescription>
             </DialogHeader>
-            
-            <div className="space-y-4 py-4 min-w-0 w-full">
-              <div className="space-y-2">
-                <Label htmlFor="product">Product</Label>
-                <Select
-                  value={newTest.product_id}
-                  onValueChange={(value) => setNewTest({ ...newTest, product_id: value, custom_values: {} })}
-                >
-                  <SelectTrigger id="product" data-testid="select-product">
-                    <SelectValue placeholder="Select product" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {products.map((product) => {
-                      const Icon = getProductIcon(product.product_type_icon);
-                      return (
-                        <SelectItem key={product.id} value={product.id}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Icon className="w-4 h-4 text-blue-500 shrink-0" />
-                            <span className="truncate">{product.name}</span>
-                            {product.model_name && (
-                              <span className="text-xs text-muted-foreground font-mono shrink-0">({product.model_name})</span>
+
+            {testStep === "product" ? (
+              <div className="space-y-4 py-4 min-w-0 w-full">
+                <div className="space-y-2">
+                  <Label htmlFor="product">Product</Label>
+                  <Popover open={productPickerOpen} onOpenChange={setProductPickerOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        id="product"
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={productPickerOpen}
+                        className="w-full justify-between font-normal"
+                        data-testid="select-product"
+                      >
+                        {selectedProduct ? (
+                          <span className="flex items-center gap-2 min-w-0">
+                            {(() => {
+                              const Icon = getProductIcon(selectedProduct.product_type_icon);
+                              return <Icon className="w-4 h-4 text-blue-500 shrink-0" />;
+                            })()}
+                            <span className="truncate">{selectedProduct.name}</span>
+                            {selectedProduct.model_name && (
+                              <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProduct.model_name})</span>
                             )}
-                          </div>
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">Select product</span>
+                        )}
+                        <ChevronsUpDown className="w-4 h-4 shrink-0 opacity-50" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                      <Command filter={(value, search) => value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0}>
+                        <CommandInput placeholder="Search products…" />
+                        <CommandList>
+                          <CommandEmpty>No product found.</CommandEmpty>
+                          <CommandGroup>
+                            {products.map((product) => {
+                              const Icon = getProductIcon(product.product_type_icon);
+                              return (
+                                <CommandItem
+                                  key={product.id}
+                                  value={`${product.name} ${product.model_name || ""}`}
+                                  onSelect={() => {
+                                    setNewTest({ ...newTest, product_id: product.id, custom_values: {}, power_supply: null });
+                                    setProductPickerOpen(false);
+                                  }}
+                                  data-testid={`product-option-${product.id}`}
+                                >
+                                  <Icon className="w-4 h-4 text-blue-500 shrink-0" />
+                                  <span className="truncate">{product.name}</span>
+                                  {product.model_name && (
+                                    <span className="text-xs text-muted-foreground font-mono shrink-0">({product.model_name})</span>
+                                  )}
+                                </CommandItem>
+                              );
+                            })}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+                </div>
               </div>
+            ) : (
+            <div className="space-y-4 py-4 min-w-0 w-full">
+              <button
+                type="button"
+                onClick={() => setTestStep("product")}
+                className="flex items-center gap-2 min-w-0 text-sm rounded-lg border bg-muted/40 px-3 py-2 w-full text-left hover:bg-muted transition-colors"
+                data-testid="change-product-btn"
+              >
+                {(() => {
+                  const Icon = getProductIcon(selectedProduct?.product_type_icon);
+                  return <Icon className="w-4 h-4 text-blue-500 shrink-0" />;
+                })()}
+                <span className="truncate font-medium">{selectedProduct?.name}</span>
+                {selectedProduct?.model_name && (
+                  <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProduct.model_name})</span>
+                )}
+                <span className="ml-auto text-xs text-primary shrink-0">Change</span>
+              </button>
 
               {selectedProduct && selectedProduct.power_options && selectedProduct.power_options.length > 0 && (
                 <div className="space-y-2">
@@ -306,13 +374,31 @@ export default function TesterDashboard() {
                 />
               </div>
             </div>
+            )}
 
             <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-              <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
-              <Button className="w-full sm:w-auto" onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
-                {creating ? "Creating..." : "Start Verification"}
-                <Play className="w-4 h-4 ml-2" />
-              </Button>
+              {testStep === "product" ? (
+                <>
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
+                  <Button
+                    className="w-full sm:w-auto"
+                    onClick={() => setTestStep("details")}
+                    disabled={!newTest.product_id}
+                    data-testid="continue-to-details-btn"
+                  >
+                    Continue
+                    <ArrowRight className="w-4 h-4 ml-2" />
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
+                  <Button className="w-full sm:w-auto" onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
+                    {creating ? "Creating..." : "Start Verification"}
+                    <Play className="w-4 h-4 ml-2" />
+                  </Button>
+                </>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>
