@@ -27,7 +27,8 @@ import {
   Hash,
   Loader2,
   X,
-  ClipboardList
+  ClipboardList,
+  Search
 } from "lucide-react";
 
 const ICON_MAP = {
@@ -47,7 +48,8 @@ export default function ProductsPage() {
   const [showDialog, setShowDialog] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  
+  const [searchQuery, setSearchQuery] = useState("");
+
   const defaultTolerance = {
     defect_sensitivity: "normal",
     ocr_match_mode: "format_only",
@@ -252,14 +254,35 @@ export default function ProductsPage() {
 
   const selectedType = productTypes.find(t => t.id === formData.product_type_id);
 
+  const filteredProducts = products.filter((product) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      product.name?.toLowerCase().includes(q) ||
+      product.model_name?.toLowerCase().includes(q) ||
+      product.description?.toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="space-y-6" data-testid="products-page">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Products</h2>
           <p className="text-muted-foreground">Manage products for verification</p>
         </div>
-        
+
+        <div className="relative w-64 shrink-0">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input
+            placeholder="Search products…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-8"
+            data-testid="products-search-input"
+          />
+        </div>
+
         <Dialog open={showDialog} onOpenChange={setShowDialog}>
           <DialogTrigger asChild>
             <Button onClick={() => handleOpenDialog()} disabled={productTypes.length === 0} data-testid="add-product-btn">
@@ -569,11 +592,17 @@ export default function ProductsPage() {
               <p className="text-muted-foreground">No products yet</p>
               <p className="text-sm text-muted-foreground">Add your first product to get started</p>
             </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className="text-center py-12">
+              <Search className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
+              <p className="text-muted-foreground">No products match "{searchQuery}"</p>
+            </div>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Product</TableHead>
+                  <TableHead>Model No.</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Power Options</TableHead>
                   <TableHead>Created</TableHead>
@@ -581,7 +610,7 @@ export default function ProductsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {products.map((product) => {
+                {filteredProducts.map((product) => {
                   const IconComp = getIconForType(product);
                   return (
                     <TableRow key={product.id} data-testid={`product-row-${product.id}`}>
@@ -592,6 +621,9 @@ export default function ProductsPage() {
                             {product.description}
                           </p>
                         </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-sm">
+                        {product.model_name || <span className="text-muted-foreground">—</span>}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="gap-1">

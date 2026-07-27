@@ -289,7 +289,7 @@ export default function VerificationFlow() {
     }
   };
 
-  const handleReAnalyze = async () => {
+  const handleReAnalyze = async (forceGemini = false) => {
     const currentStepResult = test.step_results[activeStep];
     if (!currentStepResult) return;
 
@@ -298,11 +298,11 @@ export default function VerificationFlow() {
     try {
       const response = await axios.post(
         `${API}/tests/${testId}/re-analyze`,
-        { step_id: stepId },
+        { step_id: stepId, force_gemini: forceGemini },
         { headers }
       );
       setTest(prev => mergeTestImages(response.data, prev));
-      toast.info("Re-analyzing with updated AI settings...");
+      toast.info(forceGemini ? "Re-analyzing with Gemini AI..." : "Re-analyzing with updated AI settings...");
 
       let errorCount = 0;
       clearPoll(stepId);

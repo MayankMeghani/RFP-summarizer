@@ -56,7 +56,7 @@ const cleanSummary = (summary) => {
   return match ? match[1].trim() : summary;
 };
 
-const OcrResultsBreakdown = ({ results, combinedText, aiDecided = false }) => {
+const OcrResultsBreakdown = ({ results, combinedText }) => {
   const [open, setOpen] = useState(false);
   const passed  = results.filter(r => r.passed === true).length;
   const failed  = results.filter(r => r.passed === false).length;
@@ -70,7 +70,7 @@ const OcrResultsBreakdown = ({ results, combinedText, aiDecided = false }) => {
         onClick={() => setOpen(o => !o)}
       >
         <ScanText className="w-3.5 h-3.5 shrink-0" />
-        OCR Scan{aiDecided ? " (inconclusive → AI decided)" : ` — ${passed} passed · ${failed} failed${unclear > 0 ? ` · ${unclear} inconclusive` : ""}`}
+        OCR Scan — {passed} passed · {failed} failed{unclear > 0 ? ` · ${unclear} inconclusive` : ""}
         <ChevronDown className={`w-3.5 h-3.5 ml-auto transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -229,7 +229,7 @@ export const StepVerificationPanel = ({
                             size="sm"
                             variant="outline"
                             className="border-orange-400 text-orange-700 hover:bg-orange-100 dark:text-orange-300 dark:border-orange-600 dark:hover:bg-orange-950"
-                            onClick={onReAnalyze}
+                            onClick={() => onReAnalyze()}
                             disabled={verifying}
                           >
                             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
@@ -240,16 +240,6 @@ export const StepVerificationPanel = ({
                           or retake the photo below, or use Manual Accept / Reject.
                         </p>
                       </div>
-                      {/* Show OCR results even when AI failed */}
-                      {currentStepResult.ocr_validation_result?.results?.length > 0 && (
-                        <div className="mt-3 pt-3 border-t border-orange-300 dark:border-orange-700">
-                          <OcrResultsBreakdown
-                            results={currentStepResult.ocr_validation_result.results}
-                            combinedText={currentStepResult.ocr_validation_result.combined_text}
-                            aiDecided
-                          />
-                        </div>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -283,21 +273,12 @@ export const StepVerificationPanel = ({
                     </div>
                   )}
 
-                  {/* OCR validation breakdown — definitive result */}
+                  {/* OCR validation breakdown */}
                   {currentStepResult.ai_analysis?.source === "ocr_validation" &&
                     currentStepResult.ai_analysis?.ocr_results?.length > 0 && (
                     <OcrResultsBreakdown
                       results={currentStepResult.ai_analysis.ocr_results}
                       combinedText={currentStepResult.ai_analysis.combined_text}
-                    />
-                  )}
-                  {/* OCR was inconclusive — AI decided, but show what OCR extracted */}
-                  {currentStepResult.ai_analysis?.source !== "ocr_validation" &&
-                    currentStepResult.ocr_validation_result?.results?.length > 0 && (
-                    <OcrResultsBreakdown
-                      results={currentStepResult.ocr_validation_result.results}
-                      combinedText={currentStepResult.ocr_validation_result.combined_text}
-                      aiDecided
                     />
                   )}
 
@@ -359,11 +340,25 @@ export const StepVerificationPanel = ({
                   variant="outline"
                   size="sm"
                   className="text-blue-600 border-blue-300 hover:bg-blue-50"
-                  onClick={onReAnalyze}
+                  onClick={() => onReAnalyze()}
                   disabled={verifying}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
                   Re-analyze
+                </Button>
+              )}
+              {currentStep?.ocr_validation?.enabled &&
+                (currentStepResult?.captured_image_base64 || currentStepResult?.captured_image_url) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-purple-600 border-purple-300 hover:bg-purple-50"
+                  onClick={() => onReAnalyze(true)}
+                  disabled={verifying}
+                  title="OCR couldn't read this correctly? Get Gemini's opinion instead."
+                >
+                  <Sparkles className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-pulse" : ""}`} />
+                  Re-analyze with AI
                 </Button>
               )}
             </div>

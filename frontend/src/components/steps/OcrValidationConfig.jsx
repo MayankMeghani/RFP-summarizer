@@ -69,14 +69,21 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
     if (enabled && referenceImageBase64) prevRefImage.current = null;
   };
 
+  const MAX_CHIPS = 2; // a rule is either one field, or two adjacent fields read
+                       // together as one compound value (e.g. "Time and date").
+
   const isChipSelected = (d) => form.extracted_values.some((v) => chipKey(v) === chipKey(d));
 
   const toggleChip = (d) => {
     setForm((f) => {
       const key = chipKey(d);
       const selectedKeys = new Set(f.extracted_values.map(chipKey));
-      if (selectedKeys.has(key)) selectedKeys.delete(key);
-      else selectedKeys.add(key);
+      if (selectedKeys.has(key)) {
+        selectedKeys.delete(key);
+      } else {
+        if (selectedKeys.size >= MAX_CHIPS) return f; // cap reached — ignore further picks
+        selectedKeys.add(key);
+      }
       // Preserve original detection order regardless of click sequence
       const newValues = detected
         .filter((det) => selectedKeys.has(chipKey(det)))
@@ -203,25 +210,30 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
               </Select>
             </div>
 
-            {/* Row 2: detected chips — multi-select */}
+            {/* Row 2: detected chips — multi-select, max 2 */}
             {detected.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">
-                  Select extracted fields from reference image:
+                  Select 1 field, or 2 adjacent fields read together as one value (e.g. "Time and date"):
                 </p>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-0.5">
                   {detected.map((d, i) => {
                     const selected = isChipSelected(d);
+                    const capReached = !selected && form.extracted_values.length >= MAX_CHIPS;
                     return (
                       <Badge
                         key={i}
                         variant={selected ? "default" : "outline"}
-                        className={`cursor-pointer font-mono text-xs transition-colors select-none gap-1 ${
+                        className={`font-mono text-xs transition-colors select-none gap-1 ${
+                          capReached
+                            ? "opacity-40 cursor-not-allowed"
+                            : "cursor-pointer"
+                        } ${
                           selected
                             ? "bg-blue-600 text-white hover:bg-blue-700 border-blue-600"
-                            : "hover:bg-blue-50 hover:border-blue-400 dark:hover:bg-blue-950"
+                            : !capReached && "hover:bg-blue-50 hover:border-blue-400 dark:hover:bg-blue-950"
                         }`}
-                        onClick={() => toggleChip(d)}
+                        onClick={() => !capReached && toggleChip(d)}
                       >
                         {selected && <Check className="w-3 h-3 shrink-0" />}
                         {d.text}
@@ -238,6 +250,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                     <span className="font-mono text-foreground">
                       {form.extracted_values.map((v) => v.text).join(", ")}
                     </span>
+                    {form.extracted_values.length === 2 && " — combined and matched together as one value"}
                   </p>
                 )}
               </div>

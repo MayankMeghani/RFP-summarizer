@@ -4,12 +4,13 @@ import { useAuth, API } from "../App";
 import { toast } from "sonner";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../components/ui/command";
 import { compressImage } from "../utils/imageCompression";
 import { useCompressionSettings } from "../utils/CompressionContext";
 import { StepFormDialog } from "../components/steps/StepFormDialog";
 import { StepCard } from "../components/steps/StepCard";
-import { Plus, ListChecks, Loader2 } from "lucide-react";
+import { Plus, ListChecks, Loader2, ChevronsUpDown } from "lucide-react";
 
 export default function StepsPage() {
   const { token } = useAuth();
@@ -27,6 +28,7 @@ export default function StepsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [expandedStep, setExpandedStep] = useState(null);
   const [uploadingRef, setUploadingRef] = useState(null);
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
 
   const [formData, setFormData] = useState({
     product_id: "",
@@ -303,18 +305,55 @@ const getPhaseColor = (phase, phaseId) => {
         </div>
 
         <div className="flex items-center gap-3">
-          <Select value={selectedProduct} onValueChange={setSelectedProduct}>
-            <SelectTrigger className="w-[250px]" data-testid="select-product-filter">
-              <SelectValue placeholder="Select product" />
-            </SelectTrigger>
-            <SelectContent>
-              {products.map((product) => (
-                <SelectItem key={product.id} value={product.id}>
-                  {product.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Popover open={productPickerOpen} onOpenChange={setProductPickerOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={productPickerOpen}
+                className="w-[280px] justify-between font-normal"
+                data-testid="select-product-filter"
+              >
+                {selectedProd ? (
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{selectedProd.name}</span>
+                    {selectedProd.model_name && (
+                      <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProd.model_name})</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Select product</span>
+                )}
+                <ChevronsUpDown className="w-4 h-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+              <Command filter={(value, search) => value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0}>
+                <CommandInput placeholder="Search products…" data-testid="steps-product-search-input" />
+                <CommandList>
+                  <CommandEmpty>No product found.</CommandEmpty>
+                  <CommandGroup>
+                    {products.map((product) => (
+                      <CommandItem
+                        key={product.id}
+                        value={`${product.name} ${product.model_name || ""}`}
+                        onSelect={() => {
+                          setSelectedProduct(product.id);
+                          setProductPickerOpen(false);
+                        }}
+                        data-testid={`steps-product-option-${product.id}`}
+                      >
+                        <span className="truncate">{product.name}</span>
+                        {product.model_name && (
+                          <span className="text-xs text-muted-foreground font-mono shrink-0 ml-1.5">({product.model_name})</span>
+                        )}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
 
 <Button onClick={() => handleOpenDialog()} disabled={!selectedProduct} data-testid="add-step-btn">
             <Plus className="w-4 h-4 mr-2" />

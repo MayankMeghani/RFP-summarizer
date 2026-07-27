@@ -27,7 +27,8 @@ import {
   Gauge,
   Thermometer,
   Wind,
-  Layers
+  Layers,
+  Search
 } from "lucide-react";
 
 const PRODUCT_TYPE_ICONS = {
@@ -52,7 +53,8 @@ export default function TesterDashboard() {
   const [creating, setCreating] = useState(false);
   const [testStep, setTestStep] = useState("product"); // "product" | "details"
   const [productPickerOpen, setProductPickerOpen] = useState(false);
-  
+  const [searchQuery, setSearchQuery] = useState("");
+
   const [newTest, setNewTest] = useState({
     product_id: "",
     power_supply: null,
@@ -151,8 +153,17 @@ export default function TesterDashboard() {
     }
     return f;
   });
-  const inProgressTests = myTests.filter(t => t.status === "in_progress");
-  const completedTests = myTests.filter(t => t.status !== "in_progress");
+  const matchesSearch = (test) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      test.product_name?.toLowerCase().includes(q) ||
+      test.model_name?.toLowerCase().includes(q) ||
+      test.serial_number?.toLowerCase().includes(q)
+    );
+  };
+  const inProgressTests = myTests.filter(t => t.status === "in_progress" && matchesSearch(t));
+  const completedTests = myTests.filter(t => t.status !== "in_progress" && matchesSearch(t));
 
   // Get labelled custom_values entries for a test
   const getTestTags = (test) => {
@@ -404,6 +415,18 @@ export default function TesterDashboard() {
         </Dialog>
       </div>
 
+      {/* Search */}
+      <div className="relative max-w-sm">
+        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+        <Input
+          placeholder="Search by product, model, or serial number…"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="pl-8"
+          data-testid="tests-search-input"
+        />
+      </div>
+
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card className="card-hover">
@@ -467,7 +490,12 @@ export default function TesterDashboard() {
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <p className="font-medium truncate">{test.product_name}</p>
+                        <p className="font-medium truncate">
+                          {test.product_name}
+                          {test.model_name && (
+                            <span className="text-xs text-muted-foreground font-mono font-normal ml-1.5">({test.model_name})</span>
+                          )}
+                        </p>
                         <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
                         <div className="flex flex-wrap gap-1">
                           {getTestTags(test).map(({ label, value }) => (
@@ -511,9 +539,18 @@ export default function TesterDashboard() {
         <CardContent>
           {completedTests.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
-              <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
-              <p>No completed tests yet</p>
-              <p className="text-sm">Start a new verification to see results here</p>
+              {searchQuery.trim() ? (
+                <>
+                  <Search className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                  <p>No completed tests match "{searchQuery}"</p>
+                </>
+              ) : (
+                <>
+                  <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                  <p>No completed tests yet</p>
+                  <p className="text-sm">Start a new verification to see results here</p>
+                </>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -527,7 +564,12 @@ export default function TesterDashboard() {
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     <div className="shrink-0 mt-0.5">{getStatusIcon(test.status)}</div>
                     <div className="min-w-0">
-                      <p className="font-medium text-sm truncate">{test.product_name}</p>
+                      <p className="font-medium text-sm truncate">
+                        {test.product_name}
+                        {test.model_name && (
+                          <span className="text-xs text-muted-foreground font-mono font-normal ml-1.5">({test.model_name})</span>
+                        )}
+                      </p>
                       <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
                       <div className="flex flex-wrap gap-1">
                         {getTestTags(test).map(({ label, value }) => (
