@@ -31,7 +31,10 @@ import {
   Shield,
   Image as ImageIcon,
   ClipboardList,
-  Trash2
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown
 } from "lucide-react";
 import {
   AlertDialog,
@@ -48,6 +51,7 @@ export default function TestReportsPage() {
   const { user, token } = useAuth();
   const navigate = useNavigate();
   const [tests, setTests] = useState([]);
+  const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -57,6 +61,7 @@ export default function TestReportsPage() {
   const [downloadingId, setDownloadingId] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null); // test object to confirm delete
   const [deletingId, setDeletingId] = useState(null);
+  const [sortConfig, setSortConfig] = useState({ key: null, direction: "asc" });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
@@ -84,6 +89,20 @@ export default function TestReportsPage() {
   useEffect(() => {
     fetchTests();
   }, [fetchTests]);
+
+  useEffect(() => {
+    axios.get(`${API}/products`, { headers })
+      .then(res => setProducts(res.data))
+      .catch(() => {});
+  }, [headers]);
+
+  const modelNumberByProductId = useMemo(() => {
+    const map = {};
+    for (const product of products) {
+      map[product.id] = product.model_name;
+    }
+    return map;
+  }, [products]);
 
   const handleDeleteTest = async () => {
     if (!deleteConfirm) return;
@@ -135,13 +154,39 @@ export default function TestReportsPage() {
   };
 
   const filteredTests = tests.filter(test => {
-    const matchesSearch = 
+    const matchesSearch =
       test.serial_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       test.product_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      test.tester_name?.toLowerCase().includes(searchTerm.toLowerCase());
+      test.tester_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      modelNumberByProductId[test.product_id]?.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === "all" || test.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
+
+  const handleSort = (key) => {
+    setSortConfig(prev => ({
+      key,
+      direction: prev.key === key && prev.direction === "asc" ? "desc" : "asc"
+    }));
+  };
+
+  const sortedTests = useMemo(() => {
+    if (!sortConfig.key) return filteredTests;
+    const getValue = (test) => (sortConfig.key === "model_number"
+      ? modelNumberByProductId[test.product_id]
+      : test.serial_number || test.id.slice(0, 8)) || "";
+    const sorted = [...filteredTests].sort((a, b) =>
+      getValue(a).localeCompare(getValue(b), undefined, { sensitivity: "base" })
+    );
+    return sortConfig.direction === "asc" ? sorted : sorted.reverse();
+  }, [filteredTests, sortConfig, modelNumberByProductId]);
+
+  const renderSortIcon = (key) => {
+    if (sortConfig.key !== key) return <ArrowUpDown className="w-3.5 h-3.5 opacity-50" />;
+    return sortConfig.direction === "asc"
+      ? <ArrowUp className="w-3.5 h-3.5" />
+      : <ArrowDown className="w-3.5 h-3.5" />;
+  };
 
   const getStatusBadge = (status) => {
     switch (status) {
@@ -320,25 +365,6 @@ export default function TestReportsPage() {
         </CardContent>
       </Card>
 
-      {/* Report Features Info */}
-      <Card className="bg-blue-500/5 border-blue-500/20">
-        <CardContent className="py-4">
-          <div className="flex items-center gap-6 text-sm">
-            <div className="flex items-center gap-2">
-              <QrCode className="w-4 h-4 text-blue-600" />
-              <span>QR Code Access</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-blue-600" />
-              <span>Digital Signature</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <ImageIcon className="w-4 h-4 text-blue-600" />
-              <span>With/Without Images</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Reports Table */}
       <Card>
@@ -360,7 +386,26 @@ export default function TestReportsPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Serial #</TableHead>
+                    <TableHead>
+                      <button
+                        type="button"
+                        className="flex items-center gap-1 hover:text-foreground"
+                        onClick={() => handleSort("model_number")}
+                        data-testid="sort-model-number"
+                      >
+                        Model Number {renderSortIcon("model_number")}
+                      </button>
+                    </TableHead>
+                    <TableHead>
+                      <button
+                        type="button"
+                        className="flex items-center gap-1 hover:text-foreground"
+                        onClick={() => handleSort("serial_number")}
+                        data-testid="sort-serial-number"
+                      >
+                        Serial # {renderSortIcon("serial_number")}
+                      </button>
+                    </TableHead>
                     <TableHead>Product</TableHead>
                     <TableHead>Tester</TableHead>
                     <TableHead>Status</TableHead>
@@ -370,17 +415,20 @@ export default function TestReportsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredTests.map((test) => (
+                  {sortedTests.map((test) => (
                     <TableRow key={test.id} data-testid={`test-row-${test.id.slice(0,8)}`}>
+                      <TableCell className="font-mono text-sm">
+                        {modelNumberByProductId[test.product_id] || "—"}
+                      </TableCell>
                       <TableCell className="font-mono font-medium">
                         {test.serial_number || test.id.slice(0, 8)}
                       </TableCell>
                       <TableCell>
                         <div>
                           <p className="font-medium">{test.product_name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {test.sensor_count} sensor{test.sensor_count > 1 ? 's' : ''} • {test.power_supply}
-                          </p>
+                          {test.power_supply && (
+                            <p className="text-xs text-muted-foreground">{test.power_supply}</p>
+                          )}
                         </div>
                       </TableCell>
                       <TableCell>{test.tester_name}</TableCell>

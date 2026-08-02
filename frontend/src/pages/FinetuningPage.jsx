@@ -12,7 +12,7 @@ import { useCompressionSettings } from "../utils/CompressionContext";
 import { ReferenceImageGallery } from "../components/finetuning/ReferenceImageGallery";
 import { ReferenceImageUpload } from "../components/finetuning/ReferenceImageUpload";
 import { ImagePreviewDialog } from "../components/finetuning/ImagePreviewDialog";
-import { Brain, Images, Upload, Loader2, Package, ListChecks, CheckCircle, ChevronRight, History, Cloud } from "lucide-react";
+import { Brain, Images, Upload, Loader2, Package, ListChecks, CheckCircle, ChevronRight, History } from "lucide-react";
 
 export default function FinetuningPage() {
   const { token } = useAuth();
@@ -29,8 +29,6 @@ export default function FinetuningPage() {
   const [referenceImages, setReferenceImages] = useState([]);
   const [loadingRefImages, setLoadingRefImages] = useState(false);
   const [uploadingNewRef, setUploadingNewRef] = useState(false);
-  const [migratingS3, setMigratingS3] = useState(false);
-  const [copyingFinetuning, setCopyingFinetuning] = useState(false);
   const [newRefImage, setNewRefImage] = useState({
     label: "",
     description: "",
@@ -139,38 +137,7 @@ export default function FinetuningPage() {
     }
   };
 
-  const handleMigrateToS3 = async () => {
-    if (!window.confirm("Migrate all existing images to S3? This uploads any images still stored only as base64 to S3 storage. Safe to run multiple times.")) return;
-    setMigratingS3(true);
-    try {
-      const response = await axios.post(`${API}/admin/migrate-images-to-s3`, {}, { headers });
-      const d = response.data.details || {};
-      toast.success(
-        `${response.data.message}. Reference: ${d.reference_images || 0}, Step previews: ${d.step_inline || 0}, Captured: ${d.captured || 0}, OCR training: ${d.ocr_training || 0}`,
-        { duration: 8000 }
-      );
-    } catch (error) {
-      toast.error(error.response?.data?.detail || "Migration failed");
-    } finally {
-      setMigratingS3(false);
-    }
-  };
-
-  const handleCopyFinetuning = async () => {
-    if (!window.confirm("Copy finetuning reference images from Product 1 to Product 2 (matching steps only)? Existing images on Product 2 are kept.")) return;
-    setCopyingFinetuning(true);
-    try {
-      const response = await axios.post(`${API}/admin/copy-finetuning`, {}, { headers });
-      const copied = response.data.steps_copied?.length || 0;
-      toast.success(`Copied reference images for ${copied} steps. Steps to train separately: ${(response.data.steps_to_train_separately || []).join(", ")}`, { duration: 8000 });
-    } catch (error) {
-      toast.error(error.response?.data?.detail || "Copy failed");
-    } finally {
-      setCopyingFinetuning(false);
-    }
-  };
-
-  const handleAddReferenceImage = async () => {
+const handleAddReferenceImage = async () => {
     if (!newRefImage.label.trim()) { toast.error("Label is required"); return; }
     if (!newRefImage.image_base64) { toast.error("Please select an image"); return; }
 
@@ -292,24 +259,6 @@ export default function FinetuningPage() {
           <p className="text-muted-foreground">
             Upload reference images to train the AI for better verification accuracy
           </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={handleCopyFinetuning} disabled={copyingFinetuning}>
-            {copyingFinetuning ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <Images className="w-4 h-4 mr-2" />
-            )}
-            Copy to Product 2
-          </Button>
-          <Button variant="outline" onClick={handleMigrateToS3} disabled={migratingS3} data-testid="migrate-s3-btn">
-            {migratingS3 ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <Cloud className="w-4 h-4 mr-2" />
-            )}
-            Migrate to S3
-          </Button>
         </div>
       </div>
 

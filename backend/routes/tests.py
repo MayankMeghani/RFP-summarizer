@@ -15,6 +15,7 @@ from models import (
 from services.auth import get_current_user, require_admin, log_operation
 from services.ai import analyze_image_with_ai
 from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
+from services.ocr_validation import validate_rules as ocr_validate_rules
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -51,13 +52,50 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
     if not steps:
         raise HTTPException(status_code=400, detail="Cannot start a test session: this product has no verification steps configured.")
 
-    # Guard: ensure required test_input_fields are provided in custom_values
-    required_input_fields = [f for f in (product.get("test_input_fields") or []) if f.get("required")]
+    merged_custom_values = dict(session.custom_values or {})
+
+    # Filter out conditional steps whose condition isn't met by the provided custom_values or power_supply.
+    # step_condition.conditions is a list of {when_field, when_values}; a step is included when EVERY
+    # condition's field matches ANY of that condition's values (AND across conditions, OR within values).
+    custom_vals = {**merged_custom_values}
+    if session.power_supply:
+        custom_vals["power_supply"] = session.power_supply
+
+    def _step_condition_matches(step_condition):
+        if not step_condition:
+            return True
+        conditions = step_condition.get("conditions")
+        if conditions is None:
+            # legacy shape: a single {when_field, when_value} pair
+            when_field = step_condition.get("when_field", "")
+            if not when_field:
+                return True
+            conditions = [{"when_field": when_field, "when_values": [step_condition.get("when_value", "")]}]
+        for condition in conditions:
+            when_field = condition.get("when_field", "")
+            if not when_field:
+                continue
+            allowed_values = {str(v) for v in (condition.get("when_values") or [])}
+            if allowed_values and str(custom_vals.get(when_field, "")) not in allowed_values:
+                return False
+        return True
+
+    steps = [s for s in steps if _step_condition_matches(s.get("step_condition"))]
+    if not steps:
+        raise HTTPException(status_code=400, detail="No verification steps are applicable for the selected configuration.")
+
+    # Guard: ensure required test_input_fields are provided. Validate against the product
+    # type's live field list, not the product's stored copy, so this can't diverge from what
+    # the tester's form (which also reads live fields) actually shows.
+    product_type = await db.product_types.find_one({"id": product.get("product_type_id")}, {"_id": 0})
+    required_input_fields = [
+        f for f in ((product_type or {}).get("default_test_input_fields") or [])
+        if f.get("required")
+    ]
     if required_input_fields:
-        custom_vals = session.custom_values or {}
         missing_fields = [
             f["label"] for f in required_input_fields
-            if not custom_vals.get(f["key"]) and custom_vals.get(f["key"]) != 0
+            if not merged_custom_values.get(f["key"]) and merged_custom_values.get(f["key"]) != 0
         ]
         if missing_fields:
             raise HTTPException(
@@ -90,10 +128,10 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
         "id": str(uuid.uuid4()),
         "product_id": session.product_id,
         "product_name": product["name"],
-        "sensor_count": session.sensor_count,
+        "model_name": product.get("model_name"),
         "power_supply": session.power_supply,
         "serial_number": session.serial_number,
-        "custom_values": session.custom_values or {},
+        "custom_values": merged_custom_values,
         "status": "in_progress",
         "current_step": 1,
         "total_steps": len(steps),
@@ -161,11 +199,35 @@ async def get_test_session(test_id: str, user: dict = Depends(get_current_user))
 
 @router.delete("/tests/{test_id}")
 async def delete_test_session(test_id: str, user: dict = Depends(get_current_user)):
-    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0, "status": 1})
+    session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
     if not session:
         raise HTTPException(status_code=404, detail="Test session not found")
     if session.get("status") != "in_progress":
         raise HTTPException(status_code=400, detail="Only in-progress tests can be deleted")
+
+    # Snapshot token usage before deletion so spend isn't lost
+    total_prompt = total_output = total_tokens = 0
+    for sr in session.get("step_results", []):
+        for tu in [sr.get("token_usage")] + [h.get("token_usage") for h in sr.get("retry_history", [])]:
+            if not tu:
+                continue
+            total_prompt += tu.get("prompt_tokens") or 0
+            total_output += tu.get("output_tokens") or 0
+            total_tokens += tu.get("total_tokens") or 0
+
+    if total_tokens:
+        await db.token_usage_log.insert_one({
+            "id": str(uuid.uuid4()),
+            "test_id": test_id,
+            "product_id": session.get("product_id"),
+            "product_name": session.get("product_name"),
+            "tester_id": session.get("tester_id"),
+            "tester_name": session.get("tester_name"),
+            "token_usage": {"prompt_tokens": total_prompt, "output_tokens": total_output, "total_tokens": total_tokens},
+            "reason": "test_deleted",
+            "deleted_at": datetime.now(timezone.utc).isoformat(),
+        })
+
     await db.test_sessions.delete_one({"id": test_id})
     return {"message": "Test session deleted"}
 
@@ -233,6 +295,7 @@ async def verify_step(
                 "notes": sr.get("notes"),
                 "verified_at": sr.get("verified_at"),
                 "manual_override": sr.get("manual_override"),
+                "token_usage": sr.get("token_usage"),
             }
             history = sr.get("retry_history", [])
             history.append(prev_attempt)
@@ -240,23 +303,16 @@ async def verify_step(
             session["step_results"][i]["retry_count"] = sr.get("retry_count", 0) + 1
             break
 
-    # Upload captured image to S3 (keep base64 as fallback)
-    s3_url = await asyncio.to_thread(
-        upload_base64_to_s3,
-        step_result.captured_image_base64,
-        f"captures/{test_id}/{step_result.step_id}.jpg"
-    )
-
     _update_step_result(session, step_result.step_id, "analyzing", step_result.captured_image_base64, {"status": "analyzing", "message": "AI analysis in progress..."}, step_result.notes)
     for sr in session["step_results"]:
         if sr["step_id"] == step_result.step_id:
             sr["manual_override"] = None
-            if s3_url:
-                sr["captured_image_url"] = s3_url
             break
 
     current_step, _, _ = _calculate_session_progress(session, step["step_number"])
 
+    # Image is persisted as base64 here — S3 upload happens in background alongside AI.
+    # This guarantees the image is safe before the response returns, without blocking on S3.
     await db.test_sessions.update_one(
         {"id": test_id},
         {"$set": {
@@ -280,6 +336,63 @@ async def verify_step(
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
     return _slim_session(updated, keep_step_id=step_result.step_id)
 
+def _ocr_validation_to_ai_analysis(ocr_val_result: dict) -> dict:
+    """
+    Map ocr_validation.validate_rules()'s result directly into the ai_analysis shape
+    stored on step results. This is now the DEFINITIVE result for OCR-config steps —
+    there is no Gemini fallback, so a rule that can't be located/read confidently
+    (passed=None) surfaces as "warning" for the QC engineer to Manual Accept/Reject,
+    same as any other inconclusive AI result.
+    """
+    results = ocr_val_result.get("results", [])
+    detected_values = {}
+    issues = []
+    for r in results:
+        found = r.get("found")
+        detected_values[r["label"]] = found if found is not None else "unreadable"
+        if r["passed"] is False:
+            issues.append(f"{r['label']}: read '{found}' — {r.get('reason')}")
+        elif r["passed"] is None:
+            issues.append(f"{r['label']}: could not be read — {r.get('reason')}")
+
+    overall = ocr_val_result.get("passed")
+    if overall is True:
+        status = "pass"
+    elif overall is False:
+        status = "fail"
+    else:
+        status = "warning"
+
+    checks = ", ".join(f"{r['label']}={detected_values[r['label']]}" for r in results)
+    if status == "pass":
+        summary = f"All {len(results)} OCR checks passed: {checks}"
+    elif status == "fail":
+        summary = f"OCR check failed — {'; '.join(issues)}"
+    else:
+        summary = f"Could not verify all values — {'; '.join(issues)}" if issues else "OCR could not read any configured fields"
+
+    ocr_results = [{
+        "label": r["label"],
+        "found": r.get("found"),
+        "passed": r["passed"],
+        "reason": r.get("reason"),
+    } for r in results]
+
+    readable = sum(1 for r in results if r["passed"] is not None)
+    confidence = int(90 * readable / len(results)) if results else 0
+
+    return {
+        "status": status,
+        "confidence": confidence,
+        "source": "ocr_validation",
+        "detected_values": detected_values,
+        "issues": issues,
+        "summary": summary,
+        "ocr_results": ocr_results,
+        "combined_text": ocr_val_result.get("combined_text"),
+    }
+
+
 def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
     """For OCR steps, build a human-readable string of the text the AI read from the label,
     pulled from the analysis 'detected_values'. Returns None for non-OCR steps or when nothing
@@ -295,102 +408,200 @@ def _extract_ocr_text(step: dict, ai_result: dict) -> Optional[str]:
     return None
 
 
-async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial"):
+async def _record_ai_failure(test_id: str, step_id: str, step_name: str, attempt: int, max_attempts: int,
+                              error_type: str, error_message: str, will_retry: bool):
+    """Persist every failed Gemini attempt (quota/unavailable/other) so failures can be counted
+    and monitored, not just the final outcome of a step's retry loop."""
+    try:
+        await db.ai_failures.insert_one({
+            "id": str(uuid.uuid4()),
+            "test_id": test_id,
+            "step_id": step_id,
+            "step_name": step_name,
+            "attempt": attempt,
+            "max_attempts": max_attempts,
+            "error_type": error_type,
+            "error_message": error_message,
+            "will_retry": will_retry,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+    except Exception as e:
+        logger.warning(f"[VERIFY][BG] Failed to record ai_failures entry: {e}")
+
+
+async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial", force_gemini: bool = False):
     """Background task: run Gemini AI analysis with auto-retry on transient failures."""
     import time as _time
+    try:
+        await _run_ai_analysis_inner(test_id, step_id, image_base64, step, notes, tolerance_config, product_type_name, force_gemini)
+    except Exception as _top_exc:
+        logger.error("[VERIFY][BG] Unhandled exception for step '%s': %s", step.get("name"), _top_exc, exc_info=True)
+        try:
+            verified_at = datetime.now(timezone.utc).isoformat()
+            await db.test_sessions.update_one(
+                {"id": test_id, "step_results.step_id": step_id},
+                {"$set": {
+                    "step_results.$.status": "warning",
+                    "step_results.$.ai_analysis": {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0},
+                    "step_results.$.verified_at": verified_at,
+                }}
+            )
+        except Exception:
+            pass  # DB write failed too — nothing we can do, step stays stuck
 
-    RETRY_DELAYS = [2, 5]  # seconds between attempts; len+1 = max attempts
-    max_attempts = len(RETRY_DELAYS) + 1
+
+async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial", force_gemini: bool = False):
+    import time as _time
+    import random as _random
+    max_attempts = 5
     status = "warning"
     ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
+    ai_elapsed = None
+    s3_url = None
+    s3_key = f"captures/{test_id}/{step_id}.jpg"
 
-    for attempt in range(1, max_attempts + 1):
-        ai_start = _time.time()
+    ocr_config = step.get("ocr_validation") or {}
+    is_ocr_step = bool(ocr_config.get("enabled") and ocr_config.get("rules")) and not force_gemini
+
+    if is_ocr_step:
+        # OCR-config steps are decided entirely by PaddleOCR + Python verdicts —
+        # no Gemini fallback. A step that can't be read confidently ends up
+        # "warning" (inconclusive), same as any other unreadable OCR field,
+        # for the QC engineer to Manual Accept/Reject.
+        ocr_start = _time.time()
         try:
-            reference_images = await db.step_reference_images.find(
-                {"step_id": step_id}, {"_id": 0}
-            ).to_list(5)
-
-            # Add session context so AI knows unit configuration
-            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"sensor_count": 1, "power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
-            step_with_context = {**step}
-            if session_ctx:
-                sensor_count = session_ctx.get("sensor_count")
-                power_supply = session_ctx.get("power_supply")
-                step_with_context["_sensor_count"] = sensor_count
-                step_with_context["_power_supply"] = power_supply
-                step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
-                if sensor_count is not None:
-                    step_with_context["_channel_info"] = f"This unit has {sensor_count} sensor channel(s). " + (
-                        "Single channel = chlorine ONLY. Do not require pH or Turbidity." if int(sensor_count) == 1
-                        else f"{sensor_count} channels configured."
-                    )
-                step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
-                custom_values = session_ctx.get("custom_values")
-                if custom_values:
-                    step_with_context["_custom_values"] = custom_values
-
-            if tolerance_config:
-                step_with_context["_tolerance_config"] = tolerance_config
-
-            # Resolve conditional expected values based on what the QC engineer selected
-            resolved_expected_values = step.get("expected_values")
-            conditional_rules = step.get("conditional_expected_values") or []
-            custom_values_ctx = session_ctx.get("custom_values") if session_ctx else None
-            if conditional_rules and custom_values_ctx:
-                for rule in conditional_rules:
-                    when_field = rule.get("when_field", "")
-                    when_value = str(rule.get("when_value", ""))
-                    actual = str(custom_values_ctx.get(when_field, ""))
-                    if actual == when_value:
-                        if rule.get("expected_values"):
-                            resolved_expected_values = rule["expected_values"]
-                            step_with_context["expected_values"] = rule["expected_values"]
-                        if rule.get("pass_criteria"):
-                            step_with_context["pass_criteria"] = rule["pass_criteria"]
-                        logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
-                        break
-
-            ai_result = await analyze_image_with_ai(
-                image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
+            ocr_outcome, s3_outcome = await asyncio.gather(
+                ocr_validate_rules(ocr_config["rules"], image_base64),
+                asyncio.to_thread(upload_base64_to_s3, image_base64, s3_key),
+                return_exceptions=True,
             )
-            ai_elapsed = _time.time() - ai_start
-            status = ai_result.get("status", "warning")
-            error_type = ai_result.get("error_type")
+            if isinstance(s3_outcome, str):
+                s3_url = s3_outcome
+            if isinstance(ocr_outcome, Exception):
+                raise ocr_outcome
+            ai_elapsed = _time.time() - ocr_start
+            ai_result = _ocr_validation_to_ai_analysis(ocr_outcome)
+            status = ai_result["status"]
+            logger.info("[VERIFY][OCR] Step '%s' for test %s | ocr=%.2fs | status=%s (%d rules)",
+                        step.get("name"), test_id[:8], ai_elapsed, status, len(ocr_outcome.get("results", [])))
+            if ai_elapsed > 5:
+                logger.warning(f"[VERIFY][OCR][SLOW] OCR took {ai_elapsed:.2f}s for step '{step.get('name')}'")
+        except Exception as e:
+            ai_elapsed = _time.time() - ocr_start
+            logger.error("[VERIFY][OCR] OCR validation failed for '%s' after %.2fs: %s",
+                         step.get("name"), ai_elapsed, e)
+            status = "warning"
+            ai_result = {"status": "warning", "error_type": "ai_failed",
+                         "summary": "OCR analysis failed. Please retry.", "confidence": 0, "source": "ocr_validation"}
 
-            # Quota exhausted — retrying won't help, give up immediately
-            if error_type == "quota_exceeded":
-                logger.warning(f"[VERIFY][BG] Quota exceeded for '{step.get('name')}', not retrying")
+    else:
+        # Fetch reference images and session context once — unchanged across retries
+        reference_images = await db.step_reference_images.find(
+            {"step_id": step_id}, {"_id": 0}
+        ).to_list(5)
+        # Fall back to the step's own legacy reference_image_base64 if no gallery images exist
+        if not reference_images and step.get("reference_image_base64"):
+            reference_images = [{"image_base64": step["reference_image_base64"], "label": "reference", "is_positive_example": True}]
+            logger.info(f"[VERIFY][BG] Using legacy reference_image_base64 for step '{step.get('name')}' (no step_reference_images found)")
+
+        session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
+        step_with_context = {**step}
+        if session_ctx:
+            power_supply = session_ctx.get("power_supply")
+            step_with_context["_power_supply"] = power_supply
+            step_with_context["_serial_number"] = session_ctx.get("serial_number", "")
+            step_with_context["_power_info"] = f"This unit is configured for {power_supply} power supply." if power_supply else ""
+            custom_values = session_ctx.get("custom_values")
+            if custom_values:
+                step_with_context["_custom_values"] = custom_values
+
+        if tolerance_config:
+            step_with_context["_tolerance_config"] = tolerance_config
+
+        # Resolve conditional expected values based on what the QC engineer selected
+        resolved_expected_values = step.get("expected_values")
+        conditional_rules = step.get("conditional_expected_values") or []
+        custom_values_ctx = session_ctx.get("custom_values") if session_ctx else None
+        if conditional_rules and custom_values_ctx:
+            for rule in conditional_rules:
+                when_field = rule.get("when_field", "")
+                when_value = str(rule.get("when_value", ""))
+                actual = str(custom_values_ctx.get(when_field, ""))
+                if actual == when_value:
+                    if rule.get("expected_values"):
+                        resolved_expected_values = rule["expected_values"]
+                        step_with_context["expected_values"] = rule["expected_values"]
+                    if rule.get("pass_criteria"):
+                        step_with_context["pass_criteria"] = rule["pass_criteria"]
+                    logger.info(f"[VERIFY][BG] Conditional rule matched: {when_field}={when_value} for step '{step.get('name')}'")
+                    break
+
+        # S3 upload runs concurrently with the first AI attempt so neither blocks the other
+        for attempt in range(1, max_attempts + 1):
+            ai_start = _time.time()
+            try:
+                if attempt == 1:
+                    ai_outcome, s3_outcome = await asyncio.gather(
+                        analyze_image_with_ai(image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name),
+                        asyncio.to_thread(upload_base64_to_s3, image_base64, s3_key),
+                        return_exceptions=True,
+                    )
+                    ai_result = ai_outcome if not isinstance(ai_outcome, Exception) else None
+                    if isinstance(s3_outcome, str):
+                        s3_url = s3_outcome
+                    if ai_result is None:
+                        raise ai_outcome
+                else:
+                    ai_result = await analyze_image_with_ai(
+                        image_base64, step_with_context, resolved_expected_values, reference_images, product_type_name
+                    )
+                ai_elapsed = _time.time() - ai_start
+                status = ai_result.get("status", "warning")
+                error_type = ai_result.get("error_type")
+
+                if error_type in ("quota_exceeded", "ai_failed"):
+                    will_retry = error_type == "ai_failed" and attempt < max_attempts
+                    error_message = (ai_result.get("issues") or [ai_result.get("summary", "")])[0]
+                    await _record_ai_failure(test_id, step_id, step.get("name"), attempt, max_attempts,
+                                              error_type, error_message, will_retry)
+
+                # Quota exhausted — retrying won't help, give up immediately
+                if error_type == "quota_exceeded":
+                    logger.warning(f"[VERIFY][BG] Quota exceeded for '{step.get('name')}', not retrying")
+                    break
+
+                # Transient AI failure — retry if attempts remain
+                if error_type == "ai_failed" and attempt < max_attempts:
+                    delay = _random.uniform(1, 3)
+                    logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} failed for '{step.get('name')}', retrying in {delay:.1f}s...")
+                    await asyncio.sleep(delay)
+                    continue
+
+                logger.info(f"[VERIFY][BG] Step '{step.get('name')}' for test {test_id[:8]} | attempt={attempt} | ai={ai_elapsed:.1f}s | result={status}")
+                if ai_elapsed > 20:
+                    logger.warning(f"[VERIFY][BG][SLOW] AI took {ai_elapsed:.1f}s for step '{step.get('name')}'")
                 break
 
-            # Transient AI failure — retry if attempts remain
-            if error_type == "ai_failed" and attempt < max_attempts:
-                delay = RETRY_DELAYS[attempt - 1]
-                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} failed for '{step.get('name')}', retrying in {delay}s...")
-                await asyncio.sleep(delay)
-                continue
-
-            logger.info(f"[VERIFY][BG] Step '{step.get('name')}' for test {test_id[:8]} | attempt={attempt} | ai={ai_elapsed:.1f}s | result={status}")
-            if ai_elapsed > 20:
-                logger.warning(f"[VERIFY][BG][SLOW] AI took {ai_elapsed:.1f}s for step '{step.get('name')}'")
-            break
-
-        except Exception as e:
-            ai_elapsed = _time.time() - ai_start
-            err_str = str(e)
-            if attempt < max_attempts:
-                delay = RETRY_DELAYS[attempt - 1]
-                logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} exception for '{step.get('name')}': {e}, retrying in {delay}s...")
-                await asyncio.sleep(delay)
-                continue
-            logger.error(f"[VERIFY][BG] AI analysis failed for step '{step.get('name')}' after {max_attempts} attempts: {e}")
-            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
-                status = "warning"
-                ai_result = {"status": "warning", "error_type": "quota_exceeded", "summary": "AI quota exceeded. Please wait a moment and retry.", "confidence": 0}
-            else:
-                status = "warning"
-                ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
-            break
+            except Exception as e:
+                ai_elapsed = _time.time() - ai_start
+                err_str = str(e)
+                is_quota = "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower()
+                will_retry = attempt < max_attempts
+                await _record_ai_failure(test_id, step_id, step.get("name"), attempt, max_attempts,
+                                          "quota_exceeded" if is_quota else "ai_failed", err_str, will_retry)
+                if will_retry:
+                    delay = _random.uniform(1, 3)
+                    logger.warning(f"[VERIFY][BG] Attempt {attempt}/{max_attempts} exception for '{step.get('name')}': {e}, retrying in {delay:.1f}s...")
+                    await asyncio.sleep(delay)
+                    continue
+                logger.error(f"[VERIFY][BG] AI analysis failed for step '{step.get('name')}' after {max_attempts} attempts: {e}")
+                if is_quota:
+                    status = "warning"
+                    ai_result = {"status": "warning", "error_type": "quota_exceeded", "summary": "AI quota exceeded. Please wait a moment and retry.", "confidence": 0}
+                else:
+                    status = "warning"
+                    ai_result = {"status": "warning", "error_type": "ai_failed", "summary": "AI analysis failed. Please retry.", "confidence": 0}
+                break
 
     # Convert any remaining "error" status to "warning" so session progress is not blocked
     if status == "error":
@@ -403,29 +614,48 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
 
     # Atomic update of just this step's fields to avoid race conditions
     verified_at = datetime.now(timezone.utc).isoformat()
+    token_usage = ai_result.get("token_usage")
+    ai_update = {
+        "step_results.$.status": status,
+        "step_results.$.ai_analysis": ai_result,
+        "step_results.$.ocr_text": ocr_text,
+        "step_results.$.verified_at": verified_at,
+        "step_results.$.ai_elapsed_ms": round(ai_elapsed * 1000) if ai_elapsed is not None else None,
+        "step_results.$.token_usage": token_usage,
+    }
+    if s3_url:
+        ai_update["step_results.$.captured_image_url"] = s3_url
     await db.test_sessions.update_one(
         {"id": test_id, "step_results.step_id": step_id},
-        {"$set": {
-            "step_results.$.status": status,
-            "step_results.$.ai_analysis": ai_result,
-            "step_results.$.ocr_text": ocr_text,
-            "step_results.$.verified_at": verified_at
-        }}
+        {"$set": ai_update}
     )
 
-    # Re-fetch to calculate session progress
+    # Re-fetch to calculate session progress and aggregate token usage
     session = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
     if not session:
         return
 
     current_step, final_status, completed_at = _calculate_session_progress(session, step.get("step_number", 1))
 
+    # Sum token usage across all steps — current attempt + all retry history attempts
+    total_prompt = total_output = total_tokens = 0
+    for sr in session.get("step_results", []):
+        for tu in [sr.get("token_usage")] + [h.get("token_usage") for h in sr.get("retry_history", [])]:
+            if not tu:
+                continue
+            total_prompt += tu.get("prompt_tokens") or 0
+            total_output += tu.get("output_tokens") or 0
+            total_tokens += tu.get("total_tokens") or 0
+
+    session_token_usage = {"prompt_tokens": total_prompt, "output_tokens": total_output, "total_tokens": total_tokens} if total_tokens else None
+
     await db.test_sessions.update_one(
         {"id": test_id},
         {"$set": {
             "current_step": current_step,
             "status": final_status,
-            "completed_at": completed_at
+            "completed_at": completed_at,
+            "token_usage": session_token_usage,
         }}
     )
 
@@ -669,6 +899,7 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
                 "notes": s.get("notes"),
                 "verified_at": s.get("verified_at"),
                 "manual_override": s.get("manual_override"),
+                "token_usage": s.get("token_usage"),
             }
             history = s.get("retry_history", [])
             history.append(prev)
@@ -677,7 +908,8 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
             break
 
     # Mark as analyzing
-    _update_step_result(session, req.step_id, "analyzing", image_base64, {"status": "analyzing", "message": "Re-analyzing with updated AI settings..."}, sr.get("notes"))
+    analyzing_message = "Re-analyzing with Gemini AI..." if req.force_gemini else "Re-analyzing with updated AI settings..."
+    _update_step_result(session, req.step_id, "analyzing", image_base64, {"status": "analyzing", "message": analyzing_message}, sr.get("notes"))
     for s in session["step_results"]:
         if s["step_id"] == req.step_id:
             s["manual_override"] = None
@@ -696,7 +928,7 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
     # Run AI in background with the SAME image but UPDATED step description
     background_tasks.add_task(
         _run_ai_analysis_background,
-        test_id, req.step_id, image_base64, step, sr.get("notes"), tolerance_config, product_type_name
+        test_id, req.step_id, image_base64, step, sr.get("notes"), tolerance_config, product_type_name, req.force_gemini
     )
 
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})

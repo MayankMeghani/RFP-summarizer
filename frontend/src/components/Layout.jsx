@@ -5,11 +5,10 @@ import { Button } from "./ui/button";
 import { ScrollArea } from "./ui/scroll-area";
 import { Walkthrough, useWalkthrough } from "./Walkthrough";
 import { 
-  LayoutDashboard, 
-  Package, 
-  ListChecks, 
-  Settings2, 
-  FileText, 
+  LayoutDashboard,
+  Package,
+  ListChecks,
+  FileText,
   BarChart3, 
   LogOut, 
   Menu, 
@@ -34,7 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
-const LOGO_URL = "/axisindia-logo.webp";
+const LOGO_URL = "/axisindia-logo-bg-removed.png";
 
 const adminNavItems = [
   { path: "/admin", label: "Dashboard", icon: LayoutDashboard },
@@ -43,7 +42,6 @@ const adminNavItems = [
   { path: "/admin/phases", label: "Phases", icon: ClipboardCheck },
   { path: "/admin/steps", label: "Verification Steps", icon: ListChecks },
   { path: "/admin/finetuning", label: "AI Finetuning", icon: Brain, highlight: true },
-  { path: "/admin/parameters", label: "Parameters", icon: Settings2 },
   { path: "/admin/reports", label: "Test Reports", icon: FileText },
   { path: "/admin/comparison", label: "Compare Tests", icon: GitCompare },
   { path: "/admin/analytics", label: "Analytics", icon: BarChart3 },
@@ -97,7 +95,7 @@ export default function Layout({ children }) {
   return (
     <div className="min-h-screen bg-background flex" data-testid="app-layout">
       {/* Sidebar - Desktop */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 border-r bg-card">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 border-r bg-card fixed top-0 left-0 h-screen z-30">
         <div className="p-4 border-b">
           <Link to={userDashboard} className="flex items-center gap-3">
             <img 
@@ -210,7 +208,7 @@ export default function Layout({ children }) {
       )}
 
       {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         {/* Top bar */}
         <header className="h-16 border-b bg-card flex items-center justify-between px-4 lg:px-6">
           <div className="flex items-center gap-4">

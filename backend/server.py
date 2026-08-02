@@ -65,6 +65,7 @@ from routes.tests import router as tests_router
 from routes.analytics import router as analytics_router
 from routes.admin import router as admin_router
 from routes.reports import router as reports_router
+from routes.ocr import router as ocr_router
 
 api_router.include_router(auth_router)
 api_router.include_router(products_router)
@@ -73,6 +74,7 @@ api_router.include_router(tests_router)
 api_router.include_router(analytics_router)
 api_router.include_router(admin_router)
 api_router.include_router(reports_router)
+api_router.include_router(ocr_router)
 
 app.include_router(api_router)
 

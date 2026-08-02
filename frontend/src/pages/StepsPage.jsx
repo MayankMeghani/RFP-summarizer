@@ -4,12 +4,13 @@ import { useAuth, API } from "../App";
 import { toast } from "sonner";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../components/ui/command";
 import { compressImage } from "../utils/imageCompression";
 import { useCompressionSettings } from "../utils/CompressionContext";
 import { StepFormDialog } from "../components/steps/StepFormDialog";
 import { StepCard } from "../components/steps/StepCard";
-import { Plus, ListChecks, Loader2, FileUp } from "lucide-react";
+import { Plus, ListChecks, Loader2, ChevronsUpDown } from "lucide-react";
 
 export default function StepsPage() {
   const { token } = useAuth();
@@ -27,7 +28,7 @@ export default function StepsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [expandedStep, setExpandedStep] = useState(null);
   const [uploadingRef, setUploadingRef] = useState(null);
-  const [bulkUploading, setBulkUploading] = useState(false);
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
 
   const [formData, setFormData] = useState({
     product_id: "",
@@ -45,6 +46,7 @@ export default function StepsPage() {
     report_mapping: null,
     qc_mappings: [],
     conditional_expected_values: [],
+    step_condition: null,
   });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -103,6 +105,16 @@ export default function StepsPage() {
     if (selectedProduct) { fetchSteps(selectedProduct); }
   }, [selectedProduct, fetchSteps]);
 
+  const normalizeStepCondition = (stepCondition) => {
+    if (!stepCondition) return null;
+    if (stepCondition.conditions) return stepCondition;
+    // legacy shape: a single {when_field, when_value} pair
+    if (stepCondition.when_field) {
+      return { conditions: [{ when_field: stepCondition.when_field, when_values: [stepCondition.when_value].filter(v => v !== undefined && v !== "") }] };
+    }
+    return null;
+  };
+
   const handleOpenDialog = (step = null) => {
     if (step) {
       setEditingStep(step);
@@ -122,6 +134,8 @@ export default function StepsPage() {
         report_mapping: step.report_mapping || null,
         qc_mappings: step.qc_mappings || (step.qc_mapping ? [step.qc_mapping] : []),
         conditional_expected_values: step.conditional_expected_values || [],
+        ocr_validation: step.ocr_validation || null,
+        step_condition: normalizeStepCondition(step.step_condition),
       });
     } else {
       setEditingStep(null);
@@ -139,6 +153,7 @@ export default function StepsPage() {
         pass_criteria: "",
         qc_mappings: [],
         conditional_expected_values: [],
+        step_condition: null,
       });
     }
     setShowDialog(true);
@@ -223,20 +238,7 @@ export default function StepsPage() {
     }
   };
 
-  const handleBulkUploadFromExcel = async () => {
-    setBulkUploading(true);
-    try {
-      const response = await axios.post(`${API}/steps/upload-reference-images`, {}, { headers });
-      toast.success(response.data.message);
-      fetchSteps(selectedProduct);
-    } catch (error) {
-      toast.error("Failed to load images from Excel");
-    } finally {
-      setBulkUploading(false);
-    }
-  };
-
-  const getPhaseColor = (phase, phaseId) => {
+const getPhaseColor = (phase, phaseId) => {
     if (phaseId) {
       const phaseObj = phases.find(p => p.id === phaseId);
       if (phaseObj) return phaseObj.color;
@@ -270,6 +272,22 @@ export default function StepsPage() {
     }
   };
 
+  const selectedProd = products.find(p => p.id === selectedProduct);
+  const selectedProdType = productTypes.find(t => t.id === selectedProd?.product_type_id);
+  const productInputFields = (() => {
+    const fieldOptionConfig = selectedProd?.field_option_config || {};
+    const customFields = (selectedProdType?.default_test_input_fields || []).map(f =>
+      f.type === "select" && fieldOptionConfig[f.key]?.length > 0
+        ? { ...f, options: fieldOptionConfig[f.key] }
+        : f
+    );
+    const powerOptions = selectedProd?.power_options || [];
+    const powerField = powerOptions.length > 0
+      ? [{ key: "power_supply", label: "Power Supply", type: "select", options: powerOptions }]
+      : [];
+    return [...powerField, ...customFields];
+  })();
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -283,38 +301,61 @@ export default function StepsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Verification Steps</h2>
-          <p className="text-muted-foreground">Configure the 15-step verification process</p>
+          <p className="text-muted-foreground">Configure the {steps.length}-step verification process</p>
         </div>
 
         <div className="flex items-center gap-3">
-          <Select value={selectedProduct} onValueChange={setSelectedProduct}>
-            <SelectTrigger className="w-[250px]" data-testid="select-product-filter">
-              <SelectValue placeholder="Select product" />
-            </SelectTrigger>
-            <SelectContent>
-              {products.map((product) => (
-                <SelectItem key={product.id} value={product.id}>
-                  {product.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Popover open={productPickerOpen} onOpenChange={setProductPickerOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={productPickerOpen}
+                className="w-[280px] justify-between font-normal"
+                data-testid="select-product-filter"
+              >
+                {selectedProd ? (
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{selectedProd.name}</span>
+                    {selectedProd.model_name && (
+                      <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProd.model_name})</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Select product</span>
+                )}
+                <ChevronsUpDown className="w-4 h-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+              <Command filter={(value, search) => value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0}>
+                <CommandInput placeholder="Search products…" data-testid="steps-product-search-input" />
+                <CommandList>
+                  <CommandEmpty>No product found.</CommandEmpty>
+                  <CommandGroup>
+                    {products.map((product) => (
+                      <CommandItem
+                        key={product.id}
+                        value={`${product.name} ${product.model_name || ""}`}
+                        onSelect={() => {
+                          setSelectedProduct(product.id);
+                          setProductPickerOpen(false);
+                        }}
+                        data-testid={`steps-product-option-${product.id}`}
+                      >
+                        <span className="truncate">{product.name}</span>
+                        {product.model_name && (
+                          <span className="text-xs text-muted-foreground font-mono shrink-0 ml-1.5">({product.model_name})</span>
+                        )}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
 
-          <Button
-            variant="outline"
-            onClick={handleBulkUploadFromExcel}
-            disabled={bulkUploading || !selectedProduct}
-            data-testid="bulk-upload-btn"
-          >
-            {bulkUploading ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <FileUp className="w-4 h-4 mr-2" />
-            )}
-            Load Excel Images
-          </Button>
-
-          <Button onClick={() => handleOpenDialog()} disabled={!selectedProduct} data-testid="add-step-btn">
+<Button onClick={() => handleOpenDialog()} disabled={!selectedProduct} data-testid="add-step-btn">
             <Plus className="w-4 h-4 mr-2" />
             Add Step
           </Button>
@@ -334,11 +375,9 @@ export default function StepsPage() {
         onImageUpload={handleImageUpload}
         onPhaseChange={handlePhaseChange}
         onSubmit={handleSubmit}
-        productInputFields={products.find(p => p.id === selectedProduct)?.test_input_fields || []}
-        reportTemplate={(() => {
-          const prod = products.find(p => p.id === selectedProduct);
-          return productTypes.find(t => t.id === prod?.product_type_id)?.report_template || null;
-        })()}
+        token={token}
+        productInputFields={productInputFields}
+        reportTemplate={selectedProdType?.report_template || null}
       />
 
       {steps.length === 0 ? (
@@ -365,6 +404,7 @@ export default function StepsPage() {
               uploadingRef={uploadingRef}
               getPhaseColor={getPhaseColor}
               getPhaseLabel={getPhaseLabel}
+              productInputFields={productInputFields}
             />
           ))}
         </div>

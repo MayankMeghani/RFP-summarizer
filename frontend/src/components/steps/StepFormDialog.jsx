@@ -10,6 +10,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X, GitBranch } from "lucide-react";
+import { OcrValidationConfig } from "./OcrValidationConfig";
 
 const normalizeTemplateForSteps = (template) => {
   if (!template) return null;
@@ -42,6 +43,7 @@ export const StepFormDialog = ({
   onSubmit,
   productInputFields = [],
   reportTemplate = null,
+  token = null,
 }) => {
   const [newExpKey, setNewExpKey] = useState("");
   const [newExpVal, setNewExpVal] = useState("");
@@ -50,6 +52,42 @@ export const StepFormDialog = ({
   const [newRule, setNewRule] = useState({ when_field: "", when_value: "", pass_criteria: "", expected_values: {} });
   const [newRuleExpKey, setNewRuleExpKey] = useState("");
   const [newRuleExpVal, setNewRuleExpVal] = useState("");
+
+  // Conditional Step — draft text per condition row for the "add value" input on free-text fields
+  const [stepConditionValueDrafts, setStepConditionValueDrafts] = useState({});
+
+  const addStepCondition = () => {
+    const conditions = formData.step_condition?.conditions || [];
+    setFormData({ ...formData, step_condition: { conditions: [...conditions, { when_field: "", when_values: [] }] } });
+  };
+
+  const removeStepCondition = (index) => {
+    const conditions = (formData.step_condition?.conditions || []).filter((_, i) => i !== index);
+    setFormData({ ...formData, step_condition: conditions.length ? { conditions } : null });
+  };
+
+  const updateStepConditionField = (index, fieldKey) => {
+    const conditions = [...(formData.step_condition?.conditions || [])];
+    conditions[index] = { when_field: fieldKey, when_values: [] };
+    setFormData({ ...formData, step_condition: { conditions } });
+  };
+
+  const addStepConditionValue = (index, rawValue) => {
+    const value = (rawValue || "").trim();
+    if (!value) return;
+    const conditions = [...(formData.step_condition?.conditions || [])];
+    const existingValues = conditions[index]?.when_values || [];
+    if (!existingValues.includes(value)) {
+      conditions[index] = { ...conditions[index], when_values: [...existingValues, value] };
+      setFormData({ ...formData, step_condition: { conditions } });
+    }
+  };
+
+  const removeStepConditionValue = (index, value) => {
+    const conditions = [...(formData.step_condition?.conditions || [])];
+    conditions[index] = { ...conditions[index], when_values: (conditions[index]?.when_values || []).filter(v => v !== value) };
+    setFormData({ ...formData, step_condition: { conditions } });
+  };
 
   const addRuleExpectedValue = () => {
     const key = newRuleExpKey.trim();
@@ -305,11 +343,38 @@ export const StepFormDialog = ({
             {/* QC Report Mappings */}
             {reportTemplate && (() => {
               const normTemplate = normalizeTemplateForSteps(reportTemplate);
+              // Flatten mappable targets: normal source=step_result rows map 1:1, while a "configure
+              // last column" grid expands into one virtual target per grid row whose last-column
+              // cell is source=step_result — each grid row needs its own step mapping.
               const stepResultRows = (normTemplate.sections || []).flatMap(s =>
-                (s.rows || []).filter(r => r.source === "step_result").map(r => ({ ...r, section_key: s.key, section_label: s.label || s.key }))
+                (s.rows || []).flatMap(r => {
+                  if (r.observationType === "grid" && r.grid_config?.configure_columns) {
+                    const colHeaders = r.grid_config.col_headers || [];
+                    const lastColIdx = colHeaders.length - 1;
+                    const hdr = colHeaders[lastColIdx];
+                    return (r.grid_config.rows || []).flatMap((gridRow, gi) => {
+                      if (gridRow.cell_source !== "step_result") return [];
+                      return [{
+                        id: `${r.id}::c${lastColIdx}::r${gi}`,
+                        row_id: r.id,
+                        col_index: lastColIdx,
+                        grid_row_index: gi,
+                        label: `${r.label || r.id} — ${hdr || `Col ${lastColIdx + 1}`} (Row ${gi + 1})`,
+                        section_key: s.key,
+                        section_label: s.label || s.key,
+                        observationType: gridRow.cell_type || "text",
+                      }];
+                    });
+                  }
+                  if (r.source === "step_result") {
+                    return [{ ...r, row_id: r.id, col_index: undefined, grid_row_index: undefined, section_key: s.key, section_label: s.label || s.key }];
+                  }
+                  return [];
+                })
               );
               if (stepResultRows.length === 0) return null;
               const mappings = formData.qc_mappings || [];
+              const sameTarget = (a, b) => a.row_id === b.row_id && (a.col_index ?? null) === (b.col_index ?? null) && (a.grid_row_index ?? null) === (b.grid_row_index ?? null);
               const updateMapping = (idx, changes) => {
                 const updated = mappings.map((m, i) => i === idx ? { ...m, ...changes } : m);
                 setFormData({ ...formData, qc_mappings: updated });
@@ -318,7 +383,7 @@ export const StepFormDialog = ({
                 setFormData({ ...formData, qc_mappings: mappings.filter((_, i) => i !== idx) });
               };
               const addMapping = () => {
-                setFormData({ ...formData, qc_mappings: [...mappings, { section_key: "", row_id: "", extraction_key: "" }] });
+                setFormData({ ...formData, qc_mappings: [...mappings, { section_key: "", row_id: "", extraction_key: "", col_index: null, grid_row_index: null }] });
               };
               return (
                 <div className="space-y-2 border rounded-lg p-3 bg-muted/20">
@@ -332,16 +397,16 @@ export const StepFormDialog = ({
                     <p className="text-xs text-muted-foreground">No mappings yet. Click Add Row to map this step to a QC report field.</p>
                   )}
                   {mappings.map((mapping, idx) => {
-                    const selectedRow = stepResultRows.find(r => r.id === mapping.row_id) || null;
+                    const selectedEntry = stepResultRows.find(r => sameTarget(r, mapping)) || null;
                     return (
                       <div key={idx} className="space-y-1.5 border rounded p-2 bg-background">
                         <div className="flex items-center gap-2">
                           <Select
-                            value={mapping.row_id || "__none__"}
+                            value={selectedEntry?.id || "__none__"}
                             onValueChange={(val) => {
-                              if (val === "__none__") { updateMapping(idx, { section_key: "", row_id: "", extraction_key: "" }); return; }
-                              const row = stepResultRows.find(r => r.id === val);
-                              updateMapping(idx, { section_key: row.section_key, row_id: val, extraction_key: "" });
+                              if (val === "__none__") { updateMapping(idx, { section_key: "", row_id: "", extraction_key: "", col_index: null, grid_row_index: null }); return; }
+                              const entry = stepResultRows.find(r => r.id === val);
+                              updateMapping(idx, { section_key: entry.section_key, row_id: entry.row_id, col_index: entry.col_index ?? null, grid_row_index: entry.grid_row_index ?? null, extraction_key: "" });
                             }}
                           >
                             <SelectTrigger className="h-7 text-xs flex-1"><SelectValue placeholder="Select QC row…" /></SelectTrigger>
@@ -358,7 +423,7 @@ export const StepFormDialog = ({
                             <X className="w-3 h-3" />
                           </Button>
                         </div>
-                        {selectedRow?.observationType === "text" && (
+                        {selectedEntry?.observationType === "text" && (
                           <Input
                             className="h-7 text-xs font-mono"
                             placeholder="Extraction keys e.g. serial_number, model_name"
@@ -411,6 +476,133 @@ export const StepFormDialog = ({
                 </Button>
               )}
             </div>
+
+            {/* OCR Validation Config — uses the reference image uploaded above */}
+            <OcrValidationConfig
+              value={formData.ocr_validation}
+              onChange={(v) => setFormData({ ...formData, ocr_validation: v })}
+              token={token}
+              referenceImageBase64={formData.reference_image_base64}
+            />
+
+            {/* Conditional Step Inclusion */}
+            {productInputFields.length > 0 && (
+              <div className="space-y-3 border rounded-lg p-3 bg-muted/20">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm font-semibold flex items-center gap-2">
+                    <GitBranch className="w-4 h-4 text-orange-500" />
+                    Conditional Step
+                  </Label>
+                  <Switch
+                    checked={!!formData.step_condition}
+                    onCheckedChange={(checked) =>
+                      setFormData({ ...formData, step_condition: checked ? { conditions: [{ when_field: "", when_values: [] }] } : null })
+                    }
+                  />
+                </div>
+                {formData.step_condition && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      This step is only added to a test when EVERY condition below is satisfied — each condition matches if the field's value is ANY of the listed values.
+                    </p>
+                    <div className="space-y-2">
+                      {(formData.step_condition.conditions || []).map((cond, idx) => {
+                        const field = productInputFields.find(f => f.key === cond.when_field);
+                        const isSelectField = field?.type === "select" && field.options?.length > 0;
+                        return (
+                          <div key={idx} className="space-y-1.5 border rounded p-2 bg-background">
+                            <div className="flex items-center gap-2">
+                              <Select
+                                value={cond.when_field}
+                                onValueChange={(val) => updateStepConditionField(idx, val)}
+                              >
+                                <SelectTrigger className="h-8 text-xs flex-1">
+                                  <SelectValue placeholder="Select field…" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {productInputFields.map((f) => (
+                                    <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => removeStepCondition(idx)}>
+                                <X className="w-3 h-3" />
+                              </Button>
+                            </div>
+                            {cond.when_field && !field && (
+                              <p className="text-xs text-destructive">
+                                ⚠ Field "{cond.when_field}" no longer exists on this product type — pick a different field.
+                              </p>
+                            )}
+                            {(cond.when_values || []).length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {cond.when_values.map((v) => (
+                                  <Badge key={v} variant="secondary" className="gap-1 font-mono text-xs">
+                                    {v}
+                                    <button type="button" onClick={() => removeStepConditionValue(idx, v)} className="ml-1 hover:text-destructive">
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                            {isSelectField ? (
+                              <Select
+                                value=""
+                                onValueChange={(val) => addStepConditionValue(idx, val)}
+                                disabled={!cond.when_field}
+                              >
+                                <SelectTrigger className="h-8 text-xs">
+                                  <SelectValue placeholder="Add value…" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {field.options.filter(opt => !(cond.when_values || []).includes(opt)).map((opt) => (
+                                    <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            ) : (
+                              <div className="flex gap-2">
+                                <Input
+                                  className="h-8 text-xs"
+                                  placeholder="Add value…"
+                                  disabled={!cond.when_field}
+                                  value={stepConditionValueDrafts[idx] || ""}
+                                  onChange={(e) => setStepConditionValueDrafts({ ...stepConditionValueDrafts, [idx]: e.target.value })}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      addStepConditionValue(idx, stepConditionValueDrafts[idx]);
+                                      setStepConditionValueDrafts({ ...stepConditionValueDrafts, [idx]: "" });
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 px-2"
+                                  disabled={!cond.when_field || !(stepConditionValueDrafts[idx] || "").trim()}
+                                  onClick={() => {
+                                    addStepConditionValue(idx, stepConditionValueDrafts[idx]);
+                                    setStepConditionValueDrafts({ ...stepConditionValueDrafts, [idx]: "" });
+                                  }}
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={addStepCondition}>
+                        <Plus className="w-3 h-3 mr-1" /> Add condition
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </ScrollArea>
 

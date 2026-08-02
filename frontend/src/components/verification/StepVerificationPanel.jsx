@@ -28,6 +28,8 @@ import {
   RefreshCw,
   WifiOff,
   Gauge,
+  ScanText,
+  ChevronDown,
 } from "lucide-react";
 
 const STEP_STATUS_BORDER = {
@@ -46,6 +48,64 @@ const getStatusIcon = (status) => {
     case "skipped": return <SkipForward className="w-4 h-4 text-slate-500" />;
     default: return <Clock className="w-4 h-4 text-slate-400" />;
   }
+};
+
+const cleanSummary = (summary) => {
+  if (!summary) return summary;
+  const match = summary.match(/Summary:\s*(.+)/s);
+  return match ? match[1].trim() : summary;
+};
+
+const OcrResultsBreakdown = ({ results, combinedText }) => {
+  const [open, setOpen] = useState(false);
+  const passed  = results.filter(r => r.passed === true).length;
+  const failed  = results.filter(r => r.passed === false).length;
+  const unclear = results.filter(r => r.passed === null).length;
+
+  return (
+    <div className="mt-3 pt-3 border-t border-current/10">
+      <button
+        type="button"
+        className="flex items-center gap-1.5 text-xs font-medium w-full text-left hover:opacity-80 transition-opacity"
+        onClick={() => setOpen(o => !o)}
+      >
+        <ScanText className="w-3.5 h-3.5 shrink-0" />
+        OCR Scan — {passed} passed · {failed} failed{unclear > 0 ? ` · ${unclear} inconclusive` : ""}
+        <ChevronDown className={`w-3.5 h-3.5 ml-auto transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="mt-2 space-y-1.5">
+          {combinedText && (
+            <div className="rounded px-2 py-1.5 bg-muted/40 text-xs">
+              <p className="font-medium text-muted-foreground mb-0.5">Extracted text</p>
+              <p className="font-mono break-all leading-relaxed">{combinedText}</p>
+            </div>
+          )}
+          {results.map((r, i) => (
+            <div key={i} className={`flex items-start gap-2 rounded px-2 py-1.5 text-xs ${
+              r.passed === true  ? "bg-emerald-50 dark:bg-emerald-950/30" :
+              r.passed === false ? "bg-red-50 dark:bg-red-950/30" :
+                                   "bg-muted/40"
+            }`}>
+              <span className="shrink-0 mt-0.5">
+                {r.passed === true  ? "✓" : r.passed === false ? "✗" : "?"}
+              </span>
+              <div className="flex-1 min-w-0">
+                <span className="font-medium">{r.label}</span>
+                {r.found != null && (
+                  <span className="ml-1.5 font-mono text-muted-foreground">"{r.found}"</span>
+                )}
+                {r.reason && (
+                  <p className="text-muted-foreground mt-0.5 opacity-80">{r.reason}</p>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 };
 
 export const StepVerificationPanel = ({
@@ -169,7 +229,7 @@ export const StepVerificationPanel = ({
                             size="sm"
                             variant="outline"
                             className="border-orange-400 text-orange-700 hover:bg-orange-100 dark:text-orange-300 dark:border-orange-600 dark:hover:bg-orange-950"
-                            onClick={onReAnalyze}
+                            onClick={() => onReAnalyze()}
                             disabled={verifying}
                           >
                             <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
@@ -200,7 +260,7 @@ export const StepVerificationPanel = ({
                     )}
                   </div>
                   {currentStepResult.ai_analysis?.summary && (
-                    <p className="text-sm">{currentStepResult.ai_analysis.summary}</p>
+                    <p className="text-sm">{cleanSummary(currentStepResult.ai_analysis.summary)}</p>
                   )}
                   {currentStepResult.ai_analysis?.issues?.length > 0 && (
                     <div className="mt-2">
@@ -212,6 +272,17 @@ export const StepVerificationPanel = ({
                       </ul>
                     </div>
                   )}
+
+                  {/* OCR validation breakdown */}
+                  {currentStepResult.ai_analysis?.source === "ocr_validation" &&
+                    currentStepResult.ai_analysis?.ocr_results?.length > 0 && (
+                    <OcrResultsBreakdown
+                      results={currentStepResult.ai_analysis.ocr_results}
+                      combinedText={currentStepResult.ai_analysis.combined_text}
+                    />
+                  )}
+
+
                   {currentStepResult.status === "warning" && (
                     <div className="mt-3 pt-3 border-t border-amber-300 dark:border-amber-700 flex items-start gap-2">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
@@ -254,29 +325,41 @@ export const StepVerificationPanel = ({
                 Manual Reject
               </Button>
               {(test.status === "in_progress" || currentStepResult?.status === "warning") && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-slate-600 border-slate-300 hover:bg-slate-50"
-                    onClick={() => setShowSkipDialog(true)}
-                  >
-                    <SkipForward className="w-3.5 h-3.5 mr-1.5" />
-                    Skip Step
-                  </Button>
-                  {(currentStepResult?.captured_image_base64 || currentStepResult?.captured_image_url) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-blue-600 border-blue-300 hover:bg-blue-50"
-                      onClick={onReAnalyze}
-                      disabled={verifying}
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
-                      Re-analyze
-                    </Button>
-                  )}
-                </>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-slate-600 border-slate-300 hover:bg-slate-50"
+                  onClick={() => setShowSkipDialog(true)}
+                >
+                  <SkipForward className="w-3.5 h-3.5 mr-1.5" />
+                  Skip Step
+                </Button>
+              )}
+              {(currentStepResult?.captured_image_base64 || currentStepResult?.captured_image_url) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-blue-600 border-blue-300 hover:bg-blue-50"
+                  onClick={() => onReAnalyze()}
+                  disabled={verifying}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-spin" : ""}`} />
+                  Re-analyze
+                </Button>
+              )}
+              {currentStep?.ocr_validation?.enabled &&
+                (currentStepResult?.captured_image_base64 || currentStepResult?.captured_image_url) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-purple-600 border-purple-300 hover:bg-purple-50"
+                  onClick={() => onReAnalyze(true)}
+                  disabled={verifying}
+                  title="OCR couldn't read this correctly? Get Gemini's opinion instead."
+                >
+                  <Sparkles className={`w-3.5 h-3.5 mr-1.5 ${verifying ? "animate-pulse" : ""}`} />
+                  Re-analyze with AI
+                </Button>
               )}
             </div>
           )}
@@ -551,7 +634,7 @@ export const StepVerificationPanel = ({
                     <Badge variant="outline" className="ml-auto text-xs">{h.ai_analysis.confidence}%</Badge>
                   )}
                 </div>
-                {h.ai_analysis?.summary && <p className="text-xs text-muted-foreground">{h.ai_analysis.summary}</p>}
+                {h.ai_analysis?.summary && <p className="text-xs text-muted-foreground">{cleanSummary(h.ai_analysis.summary)}</p>}
                 {h.notes && <p className="text-xs mt-1">Notes: {h.notes}</p>}
                 {h.manual_override && (
                   <p className="text-xs mt-1 text-blue-600">Manual {h.manual_override.action}: {h.manual_override.comments}</p>

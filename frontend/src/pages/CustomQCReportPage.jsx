@@ -15,8 +15,16 @@ import {
   Save,
   Download,
   Loader2,
-  Bot,
+  Plus,
+  X,
 } from "lucide-react";
+
+const DEFAULT_COLUMN_LABELS = {
+  particulars: "PARTICULARS",
+  observation: "OBSERVATION",
+  remarks: "REMARKS",
+  required_value: "REQUIRED VALUE",
+};
 
 const OBSERVATION_SYMBOLS = [
   { value: "○", label: "○  No Defect" },
@@ -103,7 +111,8 @@ export default function CustomQCReportPage() {
   const [generalDetails, setGeneralDetails] = useState({});
 
   const [sections, setSections] = useState(INITIAL_SECTIONS);
-  const [reportTitle, setReportTitle] = useState("Water Analyser System Inspection Report");
+  const [reportTitle, setReportTitle] = useState("Inspection Report");
+  const [docNo, setDocNo] = useState("");
   const [reportTemplate, setReportTemplate] = useState(null);
 
   const pollingRef = useRef(null);
@@ -161,16 +170,16 @@ export default function CustomQCReportPage() {
     }
   }, [testId, headers, mergeExtractedData]);
 
-  const handleFillWithAI = useCallback(async () => {
-    setAiExtracting(true);
-    try {
-      await axios.post(`${API}/tests/${testId}/custom-qc-report/extract`, {}, { headers });
-      pollingRef.current = setInterval(pollExtractionStatus, 3000);
-    } catch {
-      setAiExtracting(false);
-      toast.error("Failed to start AI extraction");
-    }
-  }, [testId, headers, pollExtractionStatus]);
+  // const handleFillWithAI = useCallback(async () => {
+  //   setAiExtracting(true);
+  //   try {
+  //     await axios.post(`${API}/tests/${testId}/custom-qc-report/extract`, {}, { headers });
+  //     pollingRef.current = setInterval(pollExtractionStatus, 3000);
+  //   } catch {
+  //     setAiExtracting(false);
+  //     toast.error("Failed to start AI extraction");
+  //   }
+  // }, [testId, headers, pollExtractionStatus]);
 
   const mapBackendToSections = useCallback((data) => {
     const VALID_SYMBOLS = ["○", "×", "⊗", "/"];
@@ -211,6 +220,7 @@ export default function CustomQCReportPage() {
         title: sectionDef.title,
         backendKey: sectionDef.key,
         show_required_value_column: sectionDef.show_required_value_column ?? false,
+        column_labels: sectionDef.column_labels || null,
         rows: (apiSections[sectionDef.key] || []).map((row, idx) => {
           const obsType = row.observationType || sectionDef.rows?.[idx]?.observationType || "symbol";
           const gc = row.grid_config || sectionDef.rows?.[idx]?.grid_config || null;
@@ -235,6 +245,7 @@ export default function CustomQCReportPage() {
             required_value: row.required_value ?? sectionDef.rows?.[idx]?.required_value ?? "",
             columns: row.columns || null,
             grid_config: gc,
+            options: row.options || sectionDef.rows?.[idx]?.options || null,
           };
         }),
       };
@@ -265,6 +276,9 @@ export default function CustomQCReportPage() {
         // Check for template-driven format (sections dict + report_template)
         if (data.sections && data.report_template && data.report_template.sections) {
           setReportTemplate(data.report_template);
+          if (data.report_template.doc_no) {
+            setDocNo(data.report_template.doc_no);
+          }
           const built = buildSectionsFromTemplate(data.sections, data.report_template.sections);
           setSections(built);
         } else {
@@ -333,6 +347,68 @@ export default function CustomQCReportPage() {
     setSaved(false);
   };
 
+  const addGridRow = (sectionKey, rowIndex) => {
+    setSections((prev) => {
+      const updated = JSON.parse(JSON.stringify(prev));
+      const row = updated[sectionKey].rows[rowIndex];
+      const nCols = (row.grid_config?.col_headers || []).length;
+      if (!Array.isArray(row.observation)) {
+        row.observation = (row.grid_config?.rows || []).map((r) => (r.defaults || []).map((d) => d ?? ""));
+      }
+      row.observation = [...row.observation, Array(nCols).fill("")];
+      row.grid_config = {
+        ...row.grid_config,
+        rows: [...(row.grid_config?.rows || []), { defaults: Array(nCols).fill("") }],
+      };
+      return updated;
+    });
+    setSaved(false);
+  };
+
+  const removeGridRow = (sectionKey, rowIndex, subRowIdx) => {
+    setSections((prev) => {
+      const updated = JSON.parse(JSON.stringify(prev));
+      const row = updated[sectionKey].rows[rowIndex];
+      if (!Array.isArray(row.observation)) {
+        row.observation = (row.grid_config?.rows || []).map((r) => (r.defaults || []).map((d) => d ?? ""));
+      }
+      row.observation = row.observation.filter((_, i) => i !== subRowIdx);
+      row.grid_config = {
+        ...row.grid_config,
+        rows: (row.grid_config?.rows || []).filter((_, i) => i !== subRowIdx),
+      };
+      return updated;
+    });
+    setSaved(false);
+  };
+
+  const addSectionRow = (sectionKey) => {
+    setSections((prev) => {
+      const updated = JSON.parse(JSON.stringify(prev));
+      const rows = updated[sectionKey].rows;
+      rows.push({
+        sr: rows.length + 1,
+        particulars: "",
+        observationType: "text",
+        observation: "",
+        remarks: "",
+        userAdded: true,
+      });
+      return updated;
+    });
+    setSaved(false);
+  };
+
+  const removeSectionRow = (sectionKey, rowIndex) => {
+    setSections((prev) => {
+      const updated = JSON.parse(JSON.stringify(prev));
+      updated[sectionKey].rows = updated[sectionKey].rows.filter((_, i) => i !== rowIndex);
+      updated[sectionKey].rows.forEach((r, i) => { r.sr = i + 1; });
+      return updated;
+    });
+    setSaved(false);
+  };
+
   const buildBackendPayload = () => {
     const payload = {
       general_details: generalDetails,
@@ -362,7 +438,9 @@ export default function CustomQCReportPage() {
       });
       payload.sections = sectionsDict;
       payload.report_title = reportTitle;
-      payload.report_template = reportTemplate;
+      payload.report_template = reportTemplate
+        ? { ...reportTemplate, doc_no: docNo }
+        : reportTemplate;
     } else {
       // Legacy format: top-level mechanical/electrical/technical/packing
       Object.entries(sections).forEach(([, section]) => {
@@ -406,10 +484,12 @@ export default function CustomQCReportPage() {
         { headers, responseType: "blob" }
       );
 
+      const filename = response.headers['content-disposition']?.split('filename=')[1]?.replace(/"/g, '') || `custom_qc_report_${testId}.pdf`;
+
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `custom_qc_report_${testId}.pdf`);
+      link.setAttribute("download", filename);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -426,50 +506,99 @@ export default function CustomQCReportPage() {
   const backPath = user?.role === "quality_engineer" ? "/tester/reports" : "/admin/reports";
 
   const renderGridSection = (row, idx, sectionKey) => {
-    const hasRowLabels = (row.grid_config.rows || []).some((r) => r.label?.trim());
+    const gc = row.grid_config;
+    const showIndex = !!gc.show_index;
+    const lastColIdx = (gc.col_headers || []).length - 1;
     return (
     <div key={`grid-${sectionKey}-${idx}`} className="rounded-md border overflow-x-auto">
-      <div className="bg-muted/60 px-3 py-2 border-b">
-        <p className="text-sm font-semibold">{row.particulars}</p>
-      </div>
+      {row.particulars && (
+        <div className="bg-muted/60 px-3 py-2 border-b">
+          <p className="text-sm font-semibold">{row.particulars}</p>
+        </div>
+      )}
       <table className="text-sm border-collapse w-full">
         <thead>
           <tr className="bg-slate-100">
-            {hasRowLabels && (
-              <th className="border border-slate-300 px-3 py-2 text-left font-medium text-slate-600 text-xs">Particulars</th>
+            {showIndex && (
+              <th className="border border-slate-300 px-2 py-2 text-center font-medium text-slate-600 text-xs w-8">#</th>
             )}
-            {(row.grid_config.col_headers || []).map((h, cIdx) => (
+            {(gc.col_headers || []).map((h, cIdx) => (
               <th key={cIdx} className="border border-slate-300 px-3 py-2 text-center font-medium text-slate-600 text-xs whitespace-nowrap">{h}</th>
             ))}
+            <th className="border border-slate-300 w-7"></th>
           </tr>
         </thead>
         <tbody>
-          {(row.grid_config.rows || []).map((gridRow, rIdx) => {
+          {(gc.rows || []).map((gridRow, rIdx) => {
             const obsArr = Array.isArray(row.observation) ? row.observation : [];
             const rowVals = Array.isArray(obsArr[rIdx]) ? obsArr[rIdx] : [];
             return (
               <tr key={rIdx} className={rIdx % 2 === 1 ? "bg-slate-50" : ""}>
-                {hasRowLabels && (
-                  <td className="border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700">{gridRow.label}</td>
+                {showIndex && (
+                  <td className="border border-slate-300 px-2 py-1 text-center text-xs text-slate-500">{rIdx + 1}</td>
                 )}
                 {(gridRow.defaults || []).map((defVal, cIdx) => {
                   const cellVal = rowVals[cIdx] !== undefined ? rowVals[cIdx] : (defVal ?? "");
+                  const isConfiguredCell = gc.configure_columns && cIdx === lastColIdx;
+                  const colType = isConfiguredCell ? (gridRow.cell_type || "text") : "text";
+                  const colSource = isConfiguredCell ? (gridRow.cell_source || "manual") : "manual";
+                  const isStatic = colSource === "static";
+                  if (colType === "symbol") {
+                    return (
+                      <td key={cIdx} className="border border-slate-300 px-1 py-0.5">
+                        <Select
+                          value={cellVal}
+                          disabled={isStatic}
+                          onValueChange={(val) => updateGridCell(sectionKey, idx, rIdx, cIdx, val)}
+                        >
+                          <SelectTrigger className={`h-7 text-xs border-0 ${isStatic ? "bg-muted text-muted-foreground" : "bg-transparent"}`}>
+                            <SelectValue placeholder="Select" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {OBSERVATION_SYMBOLS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </td>
+                    );
+                  }
                   return (
                     <td key={cIdx} className="border border-slate-300 px-1 py-0.5">
                       <Input
                         value={cellVal}
-                        onChange={(e) => updateGridCell(sectionKey, idx, rIdx, cIdx, e.target.value)}
-                        className="h-7 text-xs border-0 bg-transparent p-1 w-full min-w-[70px] text-center"
+                        disabled={isStatic}
+                        onChange={(e) => !isStatic && updateGridCell(sectionKey, idx, rIdx, cIdx, e.target.value)}
+                        className={`h-7 text-xs border-0 p-1 w-full min-w-[70px] text-center ${isStatic ? "bg-muted text-muted-foreground" : "bg-transparent"}`}
                         placeholder="—"
                       />
                     </td>
                   );
                 })}
+                <td className="border border-slate-300 px-1 py-0.5 w-7">
+                  <button
+                    type="button"
+                    onClick={() => removeGridRow(sectionKey, idx, rIdx)}
+                    className="w-5 h-5 flex items-center justify-center rounded text-slate-400 hover:text-red-500 hover:bg-red-50"
+                    title="Remove row"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      <div className="px-3 py-2 border-t">
+        <button
+          type="button"
+          onClick={() => addGridRow(sectionKey, idx)}
+          className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
+        >
+          <Plus className="w-3 h-3" /> Add row
+        </button>
+      </div>
     </div>
     );
   };
@@ -478,23 +607,26 @@ export default function CustomQCReportPage() {
     const regularRows = section.rows.filter((r) => r.observationType !== "grid");
     const gridRows = section.rows.filter((r) => r.observationType === "grid" && r.grid_config);
     const showReqVal = !!section.show_required_value_column;
+    const colLabels = { ...DEFAULT_COLUMN_LABELS, ...(section.column_labels || {}) };
 
     return (
     <Card key={sectionKey}>
-      <CardHeader>
-        <CardTitle className="text-base">{section.title}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+      {section.title && (
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">{section.title}</CardTitle>
+        </CardHeader>
+      )}
+      <CardContent className={`space-y-4 ${!section.title ? "pt-4" : "pt-0"}`}>
         {regularRows.length > 0 && (
-        <div className="rounded-md border">
-          <Table>
+        <div className="rounded-md border overflow-x-auto">
+          <Table className="table-fixed w-full">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[50px]">SR. NO.</TableHead>
-                <TableHead className="w-[220px]">PARTICULARS</TableHead>
-                {showReqVal && <TableHead className="w-[20%]">REQUIRED VALUE</TableHead>}
-                <TableHead className="w-[35%]">OBSERVATION</TableHead>
-                <TableHead className="w-[20%]">REMARKS</TableHead>
+                <TableHead className="w-[56px]">SR.</TableHead>
+                <TableHead className="w-[25%]">{colLabels.particulars}</TableHead>
+                {showReqVal && <TableHead className="w-[15%]">{colLabels.required_value}</TableHead>}
+                <TableHead>{colLabels.observation}</TableHead>
+                <TableHead className="w-[22%]">{colLabels.remarks}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -503,11 +635,36 @@ export default function CustomQCReportPage() {
                 const isMissing = row.required && row.configured === false;
                 return (
                 <TableRow key={`${sectionKey}-${i}`} className={isMissing ? "bg-amber-50" : ""}>
-                  <TableCell className="font-medium">{row.sr}</TableCell>
+                  <TableCell className="font-medium">
+                    <div className="flex items-center gap-1">
+                      {row.sr}
+                      {row.userAdded && (
+                        <button
+                          type="button"
+                          onClick={() => removeSectionRow(sectionKey, idx)}
+                          className="w-4 h-4 flex items-center justify-center rounded text-slate-400 hover:text-red-500 hover:bg-red-50"
+                          title="Remove row"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1.5">
-                      {row.particulars || <span className="text-muted-foreground">—</span>}
-                      {isMissing && <span className="text-xs text-amber-600 font-medium">• not configured</span>}
+                      {row.userAdded ? (
+                        <Input
+                          value={row.particulars}
+                          onChange={(e) => updateSectionRow(sectionKey, idx, "particulars", e.target.value)}
+                          placeholder="Description"
+                          className="w-full h-8 text-sm"
+                        />
+                      ) : (
+                        <>
+                          {row.particulars || <span className="text-muted-foreground">—</span>}
+                          {isMissing && <span className="text-xs text-amber-600 font-medium">• not configured</span>}
+                        </>
+                      )}
                     </div>
                   </TableCell>
                   {showReqVal && (
@@ -519,7 +676,7 @@ export default function CustomQCReportPage() {
                         value={row.required_value ?? ""}
                         onChange={(e) => updateSectionRow(sectionKey, idx, "required_value", e.target.value)}
                         placeholder="—"
-                        className="w-full min-w-[120px] h-8 text-sm"
+                        className="w-full h-8 text-sm"
                       />
                     )}
                   </TableCell>
@@ -550,7 +707,7 @@ export default function CustomQCReportPage() {
                         value={row.observation}
                         onValueChange={(val) => updateSectionRow(sectionKey, idx, "observation", val)}
                       >
-                        <SelectTrigger className="w-full min-w-[200px]">
+                        <SelectTrigger className="w-full">
                           <SelectValue placeholder="Select" />
                         </SelectTrigger>
                         <SelectContent>
@@ -565,12 +722,26 @@ export default function CustomQCReportPage() {
                           ))}
                         </SelectContent>
                       </Select>
+                    ) : row.options?.length > 0 ? (
+                      <Select
+                        value={row.observation}
+                        onValueChange={(val) => updateSectionRow(sectionKey, idx, "observation", val)}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {row.options.map((opt) => (
+                            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     ) : (
                       <Input
                         value={row.observation}
                         onChange={(e) => updateSectionRow(sectionKey, idx, "observation", e.target.value)}
                         placeholder="Enter value"
-                        className="w-full min-w-[250px]"
+                        className="w-full"
                       />
                     )}
                   </TableCell>
@@ -580,7 +751,7 @@ export default function CustomQCReportPage() {
                       value={row.remarks}
                       onChange={(e) => updateSectionRow(sectionKey, idx, "remarks", e.target.value)}
                       placeholder="Remarks"
-                      className="w-full min-w-[200px]"
+                      className="w-full"
                     />
                   </TableCell>
                   )}
@@ -589,6 +760,15 @@ export default function CustomQCReportPage() {
               })}
             </TableBody>
           </Table>
+          <div className="px-3 py-2 border-t">
+            <button
+              type="button"
+              onClick={() => addSectionRow(sectionKey)}
+              className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
+            >
+              <Plus className="w-3 h-3" /> Add row
+            </button>
+          </div>
         </div>
         )}
 
@@ -619,10 +799,9 @@ export default function CustomQCReportPage() {
           </Button>
           <div>
             <h2 className="text-2xl font-bold tracking-tight">Custom QC Report</h2>
-            <p className="text-muted-foreground">{reportTitle}</p>
           </div>
         </div>
-        <Button
+        {/* <Button
           variant="outline"
           onClick={handleFillWithAI}
           disabled={aiExtracting}
@@ -634,40 +813,72 @@ export default function CustomQCReportPage() {
             <Bot className="w-4 h-4" />
           )}
           {aiExtracting ? "Extracting..." : "Fill with AI"}
-        </Button>
+        </Button> */}
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">General Details</CardTitle>
+          <CardTitle className="text-base">Report Info</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {(reportTemplate?.general_detail_fields || [
-              { key: "qc_engineer",         label: "QC Engineer",                  required: false },
-              { key: "date_of_inspection",  label: "Date of Inspection",            required: false },
-              { key: "customer_name",       label: "Customer Name",                 required: true  },
-              { key: "customer_po_wo",      label: "Customer PO / WO No & Date",   required: true  },
-              { key: "asl_so_no",           label: "ASL SO No. & Date",             required: true  },
-              { key: "enclosure_serial_no", label: "Enclosure Serial No.",          required: false },
-            ]).map((field) => (
-              <div key={field.key} className="space-y-2">
-                <Label htmlFor={field.key}>
-                  {field.label}
-                  {field.required && <span className="text-red-500 ml-1">*</span>}
-                </Label>
-                <Input
-                  id={field.key}
-                  type={field.key === "date_of_inspection" ? "date" : "text"}
-                  value={generalDetails[field.key] ?? ""}
-                  onChange={(e) => updateGeneralDetail(field.key, e.target.value)}
-                  placeholder={field.required ? `Enter ${field.label.toLowerCase()}` : ""}
-                />
-              </div>
-            ))}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label htmlFor="report-title">Report Title</Label>
+              <Input
+                id="report-title"
+                value={reportTitle}
+                onChange={(e) => { setReportTitle(e.target.value); setSaved(false); }}
+                placeholder="e.g. SGC1 Sample Gas Cooler - Quality Test Report"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="doc-no">Doc No.</Label>
+              <Input
+                id="doc-no"
+                value={docNo}
+                onChange={(e) => { setDocNo(e.target.value); setSaved(false); }}
+                placeholder="e.g. F/QC/8.0/41, Rev.01"
+              />
+            </div>
           </div>
         </CardContent>
       </Card>
+
+      {(() => {
+        const gdFields = reportTemplate?.general_detail_fields;
+        if (Array.isArray(gdFields) && gdFields.length === 0) return null;
+        const fields = gdFields || [
+          { key: "qc_engineer",         label: "QC Engineer",                required: false },
+          { key: "date_of_inspection",  label: "Date of Inspection",          required: false },
+          { key: "customer_name",       label: "Customer Name",               required: true  },
+          { key: "customer_po_wo",      label: "Customer PO / WO No & Date", required: true  },
+          { key: "asl_so_no",           label: "ASL SO No. & Date",           required: true  },
+          { key: "enclosure_serial_no", label: "Enclosure Serial No.",        required: false },
+        ];
+        return (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">General Details</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {fields.map((field) => (
+                  <div key={field.key} className="space-y-2">
+                    <Label htmlFor={field.key}>{field.label}</Label>
+                    <Input
+                      id={field.key}
+                      type={field.key === "date_of_inspection" ? "date" : "text"}
+                      value={generalDetails[field.key] ?? field.default_value ?? ""}
+                      onChange={(e) => updateGeneralDetail(field.key, e.target.value)}
+                      placeholder={field.default_value || ""}
+                    />
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {Object.entries(sections).map(([key, section]) => renderSectionTable(key, section))}
 

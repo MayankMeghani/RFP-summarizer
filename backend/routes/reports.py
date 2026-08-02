@@ -624,15 +624,25 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
     # Load product type + template
     report_template = None
     report_title = None
+    default_report_title = None
     session_field_mappings = {}
-    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1})
+    report_header_config = None
+    product = await db.products.find_one({"id": session.get("product_id")}, {"_id": 0, "product_type_id": 1, "qc_session_mappings": 1, "name": 1, "model_name": 1})
     if product and product.get("product_type_id"):
         session_field_mappings = product.get("qc_session_mappings") or {}
         product_type = await db.product_types.find_one({"id": product["product_type_id"]}, {"_id": 0})
         if product_type:
             report_template = product_type.get("report_template")
+            report_header_config = product_type.get("report_header_config") or None
             if report_template:
-                report_title = (report_template.get("title") or product_type.get("name", "System Inspection Report"))
+                product_name = (product.get("name") or "").strip()
+                model_name = (product.get("model_name") or "").strip()
+                # Default title format: product_name - model_name - Inspection Report
+                prefix_parts = [p for p in [product_name, model_name] if p]
+                prefix = " - ".join(prefix_parts)
+                default_report_title = f"{prefix} - Inspection Report" if prefix else "Inspection Report"
+                # If user has already set a custom title, use that; otherwise use default
+                report_title = default_report_title
 
     # Auto-fill known keys from session data
     _AUTO_FILL = {
@@ -678,10 +688,15 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
         # - keep saved general_details (engineer may have filled them in)
         # - keep saved remarks and manually-entered observations for non-step_result rows
         # - always use freshly computed observation for step_result rows
+        # - keep saved report_title if user has customized it (different from default)
         if existing_report:
             saved_gd = existing_report.get("general_details") or {}
             merged_gd = {**general_details, **{k: v for k, v in saved_gd.items() if v}}
             general_details = merged_gd
+            # Check if user has customized the report title
+            saved_title = existing_report.get("report_title", "").strip()
+            if saved_title and saved_title != default_report_title:
+                report_title = saved_title
             saved_sections = existing_report.get("sections") or {}
             for sec_key, fresh_rows in sections.items():
                 saved_rows = saved_sections.get(sec_key, [])
@@ -690,8 +705,32 @@ async def prepare_custom_qc_report(test_id: str, background_tasks: BackgroundTas
                     # Always keep remarks from saved
                     if saved_row.get("remarks"):
                         fresh_row["remarks"] = saved_row["remarks"]
-                    # For non-step_result rows keep saved observation if engineer filled it
-                    if fresh_row.get("source") != "step_result" and saved_row.get("observation"):
+
+                    grid_cfg = fresh_row.get("grid_config")
+                    is_configured_grid = (
+                        fresh_row.get("observationType") == "grid" and grid_cfg and grid_cfg.get("configure_columns")
+                        and isinstance(fresh_row.get("observation"), list) and isinstance(saved_row.get("observation"), list)
+                    )
+                    if is_configured_grid:
+                        # Per-cell merge: ai/session_field cells are recomputed fresh every time,
+                        # but whatever the engineer typed into static/manual cells is preserved.
+                        # Only the last column can be individually configured per row; every other
+                        # column is always static/manual (a plain pre-filled default).
+                        grid_rows_cfg = grid_cfg.get("rows") or []
+                        last_col_idx = len(grid_cfg.get("col_headers") or []) - 1
+                        saved_obs = saved_row["observation"]
+                        for gi, fresh_grid_row in enumerate(fresh_row["observation"]):
+                            saved_grid_row = saved_obs[gi] if gi < len(saved_obs) else []
+                            cell_cfg = grid_rows_cfg[gi] if gi < len(grid_rows_cfg) else {}
+                            row_cell_source = cell_cfg.get("cell_source") or "manual"
+                            for gj in range(len(fresh_grid_row)):
+                                col_source = row_cell_source if gj == last_col_idx else "static"
+                                if col_source in ("manual", "static"):
+                                    saved_val = saved_grid_row[gj] if gj < len(saved_grid_row) else None
+                                    if saved_val:
+                                        fresh_grid_row[gj] = saved_val
+                    # For non-step_result rows (and legacy/non-configured grids) keep saved observation if engineer filled it
+                    elif fresh_row.get("source") != "step_result" and saved_row.get("observation"):
                         fresh_row["observation"] = saved_row["observation"]
 
         report_data = {
@@ -1141,15 +1180,55 @@ async def generate_custom_qc_report_pdf(test_id: str, user: dict = Depends(get_c
     report_data = session.get("custom_qc_report")
     if not report_data:
         raise HTTPException(status_code=400, detail="Custom QC report not saved yet. Please prepare and save first.")
+
+    # Fetch product → model_name and product_type → report_header_config + live report_template
+    product = await db.products.find_one(
+        {"id": session.get("product_id")},
+        {"_id": 0, "name": 1, "model_name": 1, "product_type_id": 1}
+    )
+    model_name = (product or {}).get("model_name") or ""
+    header_config = None
+    if product and product.get("product_type_id"):
+        pt = await db.product_types.find_one(
+            {"id": product["product_type_id"]},
+            {"_id": 0, "report_header_config": 1, "report_template": 1}
+        )
+        header_config = (pt or {}).get("report_header_config") or None
+        live_template = (pt or {}).get("report_template") or {}
+        saved_rt = report_data.get("report_template") or {}
+        merged_rt = {**saved_rt}
+        # Always apply live general_detail_fields
+        if "general_detail_fields" in live_template:
+            merged_rt["general_detail_fields"] = live_template["general_detail_fields"]
+        # Always rebuild title from current product name + model name
+        product_name = (product.get("name") or "").strip()
+        product_model = (product.get("model_name") or "").strip()
+# Don't regenerate the title
+        report_data["report_template"]["_report_title_override"] = (
+            report_data.get("report_title")
+        )
     try:
         from custom_qc_pdf_builder import build_custom_qc_report
-        pdf_bytes = build_custom_qc_report(report_data)
+        pdf_bytes = build_custom_qc_report(
+            report_data,
+            model_name=model_name,
+            header_config=header_config,
+        )
     except Exception as e:
         logger.error(f"[CustomQC] PDF generation failed for test {test_id[:8]}: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
-    serial = session.get('serial_number', test_id[:8]).replace('/', '-')
+    pdf_title = merged_rt.get("_report_title_override", "").strip() if product else ""
+    if not pdf_title:
+        pdf_title = report_data.get("report_title", "").strip()
+
+    if pdf_title:
+        filename = f"{pdf_title}.pdf".replace('/', '-').replace('\\', '-')
+    else:
+        serial = (session.get("serial_number") or test_id[:8]).replace('/', '-')
+        filename = f"custom_qc_report_{serial}.pdf"
+
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=custom_qc_report_{serial}.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
     )

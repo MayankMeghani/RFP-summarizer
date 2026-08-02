@@ -92,7 +92,7 @@ CV_TASK_TEMPLATES = {
 class TestInputField(BaseModel):
     key: str            # machine key used in custom_values dict
     label: str          # display label shown to QC engineer
-    type: str = "text"  # "text", "number", or "select"
+    type: str = "text"  # "text", "number", "select"
     required: bool = True
     placeholder: Optional[str] = None
     options: Optional[List[str]] = None  # predefined choices for "select" type
@@ -103,7 +103,7 @@ class QCReportRow(BaseModel):
     label: str
     observationType: str                     # "symbol" | "text"
     required: bool = False
-    source: str                              # "step_result" | "session_field" | "static"
+    source: str                              # "step_result" | "session_field" | "static" | "manual"
     # source == "step_result"
     separator: str = ", "                    # joins multiple step values when multiple steps map here
     # source == "session_field"
@@ -111,6 +111,8 @@ class QCReportRow(BaseModel):
     value_map: Optional[Dict[str, str]] = None  # e.g. {"1": "Single", "2": "Dual"}
     # source == "static"
     static_value: Optional[str] = None
+    # source == "manual" with predefined choices
+    options: Optional[List[str]] = None     # if set, tester selects from these at report time
 
 
 class QCReportSection(BaseModel):
@@ -128,6 +130,10 @@ class StepQCMapping(BaseModel):
     section_key: str                       # matches QCReportSection.key
     row_id: str                            # matches QCReportRow.id
     extraction_key: Optional[str] = None  # for text rows: key to read from ai_analysis.detected_values
+    # Set when row_id refers to a "grid" row with grid_config.configure_columns enabled —
+    # targets one specific cell instead of the whole row (one step per grid row).
+    col_index: Optional[int] = None
+    grid_row_index: Optional[int] = None
 
 
 class ProductTypeCreate(BaseModel):
@@ -136,11 +142,11 @@ class ProductTypeCreate(BaseModel):
     description: str
     icon: str = "droplets"  # Icon name for UI
     status: str = "draft"   # "draft" | "active"
-    default_sensor_options: Optional[List[int]] = None
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
     report_template: Optional[Dict[str, Any]] = None
+    report_header_config: Optional[Dict[str, Any]] = None  # org branding for QC PDF header
 
 
 class ProductTypeResponse(BaseModel):
@@ -150,11 +156,11 @@ class ProductTypeResponse(BaseModel):
     description: str
     icon: str
     status: str = "draft"
-    default_sensor_options: Optional[List[int]] = None
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[Dict[str, Any]]] = None
     default_phases: List[str]
     report_template: Optional[Dict[str, Any]] = None
+    report_header_config: Optional[Dict[str, Any]] = None
     created_at: str
     created_by: str
 
@@ -162,11 +168,13 @@ class ProductTypeResponse(BaseModel):
 class ProductCreate(BaseModel):
     name: str
     description: str
+    model_name: Optional[str] = None  # short product identifier used in QC report footer
+    report_name: Optional[str] = None  # overrides auto-generated report title; falls back to "{model_name} {name} - {template_title}"
     product_type_id: str  # Reference to ProductType
     product_type: str = ""  # Will be populated from ProductType
-    sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
+    field_option_config: Optional[Dict[str, List[str]]] = None  # field_key → allowed options for this product
     tolerance_config: Optional[Dict[str, Any]] = None
     qc_session_mappings: Optional[Dict[str, str]] = None  # row_id → session field key
 
@@ -175,13 +183,15 @@ class ProductResponse(BaseModel):
     id: str
     name: str
     description: str
+    model_name: Optional[str] = None
+    report_name: Optional[str] = None
     product_type_id: str
     product_type: str
     product_type_name: Optional[str] = None
     product_type_icon: Optional[str] = "droplets"
-    sensor_options: Optional[List[int]] = None
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
+    field_option_config: Optional[Dict[str, List[str]]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
     qc_session_mappings: Optional[Dict[str, str]] = None
     created_at: Optional[str] = None

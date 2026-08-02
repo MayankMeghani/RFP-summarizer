@@ -34,6 +34,8 @@ class VerificationStepCreate(BaseModel):
     qc_mapping: Optional[StepQCMapping] = None       # legacy single mapping — use qc_mappings
     qc_mappings: Optional[List[StepQCMapping]] = None  # maps this step to multiple QC report rows
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
+    ocr_validation: Optional[Dict[str, Any]] = None
+    step_condition: Optional[Dict[str, Any]] = None  # {"conditions": [{"when_field": "key", "when_values": ["val", ...]}, ...]} — step only included when every condition's field matches one of its values (AND across conditions, OR within values)
 
 
 class VerificationStepResponse(BaseModel):
@@ -56,4 +58,6 @@ class VerificationStepResponse(BaseModel):
     qc_mapping: Optional[Dict[str, Any]] = None       # legacy single mapping
     qc_mappings: Optional[List[Dict[str, Any]]] = None  # maps to multiple QC report rows
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
+    ocr_validation: Optional[Dict[str, Any]] = None
+    step_condition: Optional[Dict[str, Any]] = None
     created_at: str

@@ -8,8 +8,9 @@ import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../components/ui/command";
 import {
   Play,
   CheckCircle2,
@@ -17,6 +18,7 @@ import {
   Clock,
   FileText,
   ArrowRight,
+  ChevronsUpDown,
   Plus,
   Droplets,
   Zap,
@@ -25,7 +27,8 @@ import {
   Gauge,
   Thermometer,
   Wind,
-  Layers
+  Layers,
+  Search
 } from "lucide-react";
 
 const PRODUCT_TYPE_ICONS = {
@@ -48,10 +51,12 @@ export default function TesterDashboard() {
   const [loading, setLoading] = useState(true);
   const [showNewTest, setShowNewTest] = useState(false);
   const [creating, setCreating] = useState(false);
-  
+  const [testStep, setTestStep] = useState("product"); // "product" | "details"
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
   const [newTest, setNewTest] = useState({
     product_id: "",
-    sensor_count: null,
     power_supply: null,
     serial_number: "",
     custom_values: {}
@@ -89,10 +94,6 @@ export default function TesterDashboard() {
     }
     if (!newTest.serial_number?.trim()) {
       toast.error("Serial number is required");
-      return;
-    }
-    if (selectedProduct?.sensor_options?.length > 0 && !newTest.sensor_count) {
-      toast.error("Please select number of sensors");
       return;
     }
     if (selectedProduct?.power_options?.length > 0 && !newTest.power_supply) {
@@ -144,9 +145,41 @@ export default function TesterDashboard() {
 
   const selectedProduct = products.find(p => p.id === newTest.product_id);
   const selectedProductType = productTypes.find(t => t.id === selectedProduct?.product_type_id);
-  const testInputFields = selectedProductType?.default_test_input_fields || [];
-  const inProgressTests = myTests.filter(t => t.status === "in_progress");
-  const completedTests = myTests.filter(t => t.status !== "in_progress");
+  const fieldOptionConfig = selectedProduct?.field_option_config || {};
+  // For select fields: use only the options configured for this product (if any); fall back to all options
+  const testInputFields = (selectedProductType?.default_test_input_fields || []).map(f => {
+    if (f.type === "select" && fieldOptionConfig[f.key]?.length > 0) {
+      return { ...f, options: fieldOptionConfig[f.key] };
+    }
+    return f;
+  });
+  const matchesSearch = (test) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      test.product_name?.toLowerCase().includes(q) ||
+      test.model_name?.toLowerCase().includes(q) ||
+      test.serial_number?.toLowerCase().includes(q)
+    );
+  };
+  const inProgressTests = myTests.filter(t => t.status === "in_progress" && matchesSearch(t));
+  const completedTests = myTests.filter(t => t.status !== "in_progress" && matchesSearch(t));
+
+  // Get labelled custom_values entries for a test
+  const getTestTags = (test) => {
+    const product = products.find(p => p.id === test.product_id);
+    const productType = productTypes.find(t => t.id === product?.product_type_id);
+    const fields = productType?.default_test_input_fields || [];
+    const tags = [];
+    if (test.power_supply) tags.push({ label: "Power", value: test.power_supply });
+    const cv = test.custom_values || {};
+    for (const [key, val] of Object.entries(cv)) {
+      if (!val && val !== 0) continue;
+      const field = fields.find(f => f.key === key);
+      tags.push({ label: field?.label || key, value: String(val) });
+    }
+    return tags;
+  };
 
   if (loading) {
     return (
@@ -165,76 +198,122 @@ export default function TesterDashboard() {
           <p className="text-muted-foreground">Start a new verification or continue your tests</p>
         </div>
         
-        <Dialog open={showNewTest} onOpenChange={setShowNewTest}>
+        <Dialog
+          open={showNewTest}
+          onOpenChange={(open) => {
+            setShowNewTest(open);
+            if (open) setTestStep("product");
+          }}
+        >
           <DialogTrigger asChild>
             <Button size="lg" className="gap-2" data-testid="start-new-test-btn">
               <Plus className="w-5 h-5" />
               Start New Test
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[500px]">
+          <DialogContent className="sm:max-w-[500px] max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Start New Verification Test</DialogTitle>
-              <DialogDescription>Configure the product and parameters for verification</DialogDescription>
+              <DialogDescription>
+                {testStep === "product"
+                  ? "Choose which product you're verifying"
+                  : `Verification parameters for ${selectedProduct?.name || "the selected product"}`}
+              </DialogDescription>
             </DialogHeader>
-            
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="product">Product</Label>
-                <Select
-                  value={newTest.product_id}
-                  onValueChange={(value) => setNewTest({ ...newTest, product_id: value, custom_values: {} })}
-                >
-                  <SelectTrigger id="product" data-testid="select-product">
-                    <SelectValue placeholder="Select product" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {products.map((product) => {
-                      const Icon = getProductIcon(product.product_type_icon);
-                      return (
-                        <SelectItem key={product.id} value={product.id}>
-                          <div className="flex items-center gap-2">
-                            <Icon className="w-4 h-4 text-blue-500" />
-                            {product.name}
-                          </div>
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              </div>
 
-              {selectedProduct && selectedProduct.sensor_options && selectedProduct.sensor_options.length > 0 && (
+            {testStep === "product" ? (
+              <div className="space-y-4 py-4 min-w-0 w-full">
                 <div className="space-y-2">
-                  <Label>Number of Sensors <span className="text-destructive text-xs">*</span></Label>
-                  <div className="flex gap-2">
-                    {selectedProduct.sensor_options.map((count) => (
+                  <Label htmlFor="product">Product</Label>
+                  <Popover open={productPickerOpen} onOpenChange={setProductPickerOpen}>
+                    <PopoverTrigger asChild>
                       <Button
-                        key={count}
-                        type="button"
-                        variant={newTest.sensor_count === count ? "default" : "outline"}
-                        className="flex-1"
-                        onClick={() => setNewTest({ ...newTest, sensor_count: count })}
-                        data-testid={`sensor-count-${count}`}
+                        id="product"
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={productPickerOpen}
+                        className="w-full justify-between font-normal"
+                        data-testid="select-product"
                       >
-                        <Hash className="w-4 h-4 mr-1" />
-                        {count}
+                        {selectedProduct ? (
+                          <span className="flex items-center gap-2 min-w-0">
+                            {(() => {
+                              const Icon = getProductIcon(selectedProduct.product_type_icon);
+                              return <Icon className="w-4 h-4 text-blue-500 shrink-0" />;
+                            })()}
+                            <span className="truncate">{selectedProduct.name}</span>
+                            {selectedProduct.model_name && (
+                              <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProduct.model_name})</span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">Select product</span>
+                        )}
+                        <ChevronsUpDown className="w-4 h-4 shrink-0 opacity-50" />
                       </Button>
-                    ))}
-                  </div>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                      <Command filter={(value, search) => value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0}>
+                        <CommandInput placeholder="Search products…" />
+                        <CommandList>
+                          <CommandEmpty>No product found.</CommandEmpty>
+                          <CommandGroup>
+                            {products.map((product) => {
+                              const Icon = getProductIcon(product.product_type_icon);
+                              return (
+                                <CommandItem
+                                  key={product.id}
+                                  value={`${product.name} ${product.model_name || ""}`}
+                                  onSelect={() => {
+                                    setNewTest({ ...newTest, product_id: product.id, custom_values: {}, power_supply: null });
+                                    setProductPickerOpen(false);
+                                  }}
+                                  data-testid={`product-option-${product.id}`}
+                                >
+                                  <Icon className="w-4 h-4 text-blue-500 shrink-0" />
+                                  <span className="truncate">{product.name}</span>
+                                  {product.model_name && (
+                                    <span className="text-xs text-muted-foreground font-mono shrink-0">({product.model_name})</span>
+                                  )}
+                                </CommandItem>
+                              );
+                            })}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
                 </div>
-              )}
+              </div>
+            ) : (
+            <div className="space-y-4 py-4 min-w-0 w-full">
+              <button
+                type="button"
+                onClick={() => setTestStep("product")}
+                className="flex items-center gap-2 min-w-0 text-sm rounded-lg border bg-muted/40 px-3 py-2 w-full text-left hover:bg-muted transition-colors"
+                data-testid="change-product-btn"
+              >
+                {(() => {
+                  const Icon = getProductIcon(selectedProduct?.product_type_icon);
+                  return <Icon className="w-4 h-4 text-blue-500 shrink-0" />;
+                })()}
+                <span className="truncate font-medium">{selectedProduct?.name}</span>
+                {selectedProduct?.model_name && (
+                  <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProduct.model_name})</span>
+                )}
+                <span className="ml-auto text-xs text-primary shrink-0">Change</span>
+              </button>
 
               {selectedProduct && selectedProduct.power_options && selectedProduct.power_options.length > 0 && (
                 <div className="space-y-2">
                   <Label>Power Supply <span className="text-destructive text-xs">*</span></Label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {selectedProduct.power_options.map((power) => (
                       <Button
                         key={power}
                         type="button"
                         variant={newTest.power_supply === power ? "default" : "outline"}
-                        className="flex-1"
+                        className="flex-1 min-w-[7rem] text-sm"
                         onClick={() => setNewTest({ ...newTest, power_supply: power })}
                         data-testid={`power-${power.replace(/\s+/g, '-')}`}
                       >
@@ -263,7 +342,7 @@ export default function TesterDashboard() {
                               type="button"
                               variant={newTest.custom_values[field.key] === opt ? "default" : "outline"}
                               size="sm"
-                              className="flex-1"
+                              className="text-xs sm:text-sm h-auto py-1.5 px-3 whitespace-normal text-left"
                               onClick={() => setNewTest({
                                 ...newTest,
                                 custom_values: { ...newTest.custom_values, [field.key]: opt }
@@ -306,16 +385,46 @@ export default function TesterDashboard() {
                 />
               </div>
             </div>
+            )}
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowNewTest(false)}>Cancel</Button>
-              <Button onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
-                {creating ? "Creating..." : "Start Verification"}
-                <Play className="w-4 h-4 ml-2" />
-              </Button>
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+              {testStep === "product" ? (
+                <>
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
+                  <Button
+                    className="w-full sm:w-auto"
+                    onClick={() => setTestStep("details")}
+                    disabled={!newTest.product_id}
+                    data-testid="continue-to-details-btn"
+                  >
+                    Continue
+                    <ArrowRight className="w-4 h-4 ml-2" />
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
+                  <Button className="w-full sm:w-auto" onClick={handleStartTest} disabled={creating} data-testid="confirm-start-test-btn">
+                    {creating ? "Creating..." : "Start Verification"}
+                    <Play className="w-4 h-4 ml-2" />
+                  </Button>
+                </>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      </div>
+
+      {/* Search */}
+      <div className="relative max-w-sm">
+        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+        <Input
+          placeholder="Search by product, model, or serial number…"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="pl-8"
+          data-testid="tests-search-input"
+        />
       </div>
 
       {/* Stats */}
@@ -370,32 +479,42 @@ export default function TesterDashboard() {
               {inProgressTests.map((test) => (
                 <div
                   key={test.id}
-                  className="flex items-center justify-between p-4 rounded-lg border bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                  className="flex items-start justify-between p-4 rounded-lg border bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10 transition-colors"
                   data-testid={`continue-test-${test.id}`}
                 >
-                  <div className="flex items-center gap-4" onClick={() => navigate(`/tester/verify/${test.id}`)}>
-                    <div className="w-12 h-12 rounded-lg bg-amber-500/20 flex items-center justify-center">
-                      <span className="text-xl font-bold font-mono text-amber-600">
-                        {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="font-medium">{test.product_name}</p>
-                      <p className="text-sm text-muted-foreground">
-                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span> •
-                        {test.sensor_count} Sensor{test.sensor_count > 1 ? "s" : ""} •
-                        {test.power_supply}
-                      </p>
+                  <div className="flex-1 min-w-0 cursor-pointer" onClick={() => navigate(`/tester/verify/${test.id}`)}>
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 shrink-0 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                        <span className="text-base font-bold font-mono text-amber-600">
+                          {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">
+                          {test.product_name}
+                          {test.model_name && (
+                            <span className="text-xs text-muted-foreground font-mono font-normal ml-1.5">({test.model_name})</span>
+                          )}
+                        </p>
+                        <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
+                        <div className="flex flex-wrap gap-1">
+                          {getTestTags(test).map(({ label, value }) => (
+                            <span key={label} className="inline-flex items-center gap-1 text-xs bg-muted rounded px-1.5 py-0.5">
+                              <span className="text-muted-foreground">{label}:</span>
+                              <span className="font-medium">{value}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4">
-                    <div className="text-right hidden sm:block">
-                      <p className="text-sm font-mono">{test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}/{test.total_steps}</p>
-                      <p className="text-xs text-muted-foreground">steps completed</p>
-                    </div>
+                  <div className="flex flex-col items-end gap-2 shrink-0 ml-2">
+                    <p className="text-xs font-mono text-muted-foreground">
+                      {test.step_results ? test.step_results.filter(sr => ["pass","fail","warning","skipped"].includes(sr.status)).length : test.current_step}/{test.total_steps} steps
+                    </p>
                     <Button size="sm" onClick={() => navigate(`/tester/verify/${test.id}`)} data-testid={`continue-btn-${test.id}`}>
                       Continue
-                      <ArrowRight className="w-4 h-4 ml-2" />
+                      <ArrowRight className="w-4 h-4 ml-1" />
                     </Button>
                   </div>
                 </div>
@@ -420,34 +539,52 @@ export default function TesterDashboard() {
         <CardContent>
           {completedTests.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
-              <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
-              <p>No completed tests yet</p>
-              <p className="text-sm">Start a new verification to see results here</p>
+              {searchQuery.trim() ? (
+                <>
+                  <Search className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                  <p>No completed tests match "{searchQuery}"</p>
+                </>
+              ) : (
+                <>
+                  <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                  <p>No completed tests yet</p>
+                  <p className="text-sm">Start a new verification to see results here</p>
+                </>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
               {completedTests.slice(0, 5).map((test) => (
                 <div
                   key={test.id}
-                  className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors cursor-pointer"
+                  className="flex items-start justify-between p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors cursor-pointer"
                   onClick={() => navigate(`/tester/verify/${test.id}`)}
                   data-testid={`completed-test-${test.id}`}
                 >
-                  <div className="flex items-center gap-3">
-                    {getStatusIcon(test.status)}
-                    <div>
-                      <p className="font-medium text-sm">{test.product_name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        SN: <span className="font-mono">{test.serial_number || "N/A"}</span>
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="shrink-0 mt-0.5">{getStatusIcon(test.status)}</div>
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm truncate">
+                        {test.product_name}
+                        {test.model_name && (
+                          <span className="text-xs text-muted-foreground font-mono font-normal ml-1.5">({test.model_name})</span>
+                        )}
                       </p>
+                      <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
+                      <div className="flex flex-wrap gap-1">
+                        {getTestTags(test).map(({ label, value }) => (
+                          <span key={label} className="inline-flex items-center gap-1 text-xs bg-muted rounded px-1.5 py-0.5">
+                            <span className="text-muted-foreground">{label}:</span>
+                            <span className="font-medium">{value}</span>
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <div className="text-right hidden sm:block">
-                      <p className="text-xs text-muted-foreground">
-                        {new Date(test.started_at).toLocaleDateString()}
-                      </p>
-                    </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
+                    <p className="text-xs text-muted-foreground whitespace-nowrap">
+                      {new Date(test.started_at).toLocaleDateString()}
+                    </p>
                     {getStatusBadge(test.status)}
                   </div>
                 </div>

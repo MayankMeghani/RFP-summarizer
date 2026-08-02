@@ -76,6 +76,29 @@ def _get_session_field_value(session: dict, field_key: str, value_map: dict = No
     return (value_map or {}).get(val_str, val_str)
 
 
+def _extract_text_value(ai_analysis: dict, ocr_text, extraction_key: str) -> str:
+    """Extract a text value from AI-detected values using extraction_key(s) (comma-separated),
+    falling back to joining all detected fields, then to raw OCR text. Returns "" if nothing usable."""
+    dv = (ai_analysis or {}).get("detected_values") or {}
+    _skip = {"true", "false", "none", "null"}
+    extracted_parts = []
+    if extraction_key and isinstance(dv, dict):
+        for ek in [k.strip() for k in extraction_key.split(",") if k.strip()]:
+            raw = dv.get(ek)
+            if raw is not None:
+                raw_str = str(raw).strip()
+                if raw_str and raw_str.lower() not in _skip:
+                    extracted_parts.append(raw_str)
+    if not extracted_parts and isinstance(dv, dict):
+        for k, v in dv.items():
+            raw_str = str(v).strip() if v is not None else ""
+            if raw_str and raw_str.lower() not in _skip:
+                extracted_parts.append(f"{k}: {raw_str}")
+    if extracted_parts:
+        return "; ".join(extracted_parts)
+    return ocr_text or ""
+
+
 def _build_qc_sections_new(template: dict, session: dict, step_results: list, step_defs: dict, session_field_mappings: dict = None) -> dict:
     """Build final section rows from new-schema template + session + step results.
 
@@ -115,10 +138,24 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             elif obs_type == "multi_column" and columns:
                 obs = {col["key"]: col.get("static_value", "") for col in columns if col.get("key")}
             elif obs_type == "grid" and grid_config:
-                obs = [
-                    [(cell or "") for cell in (row_g.get("defaults") or [])]
-                    for row_g in (grid_config.get("rows") or [])
-                ]
+                # "configure_columns" lets the LAST column be configured per grid row (its own
+                # type/source, like a normal row); every other column stays a plain default value.
+                configure_columns = bool(grid_config.get("configure_columns"))
+                last_col_idx = len(grid_config.get("col_headers") or []) - 1
+                obs = []
+                for gi, row_g in enumerate(grid_config.get("rows") or []):
+                    defaults = row_g.get("defaults") or []
+                    obs_row = []
+                    for gj in range(len(defaults)):
+                        col_source = (row_g.get("cell_source") or "manual") if (configure_columns and gj == last_col_idx) else "static"
+                        if col_source == "session_field":
+                            field_key = (session_field_mappings or {}).get(f"{row_id}::c{gj}::r{gi}") or ""
+                            obs_row.append(_get_session_field_value(session, field_key) if field_key else "")
+                        elif col_source == "step_result":
+                            obs_row.append("")  # filled from step results below
+                        else:  # static or manual — pre-filled default, editable by the QC engineer
+                            obs_row.append(defaults[gj] or "")
+                    obs.append(obs_row)
             rows.append({
                 "id": row_id,
                 "check_point": row_def.get("label", ""),
@@ -128,6 +165,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                 "observationType": obs_type,
                 "source": source,
                 "required": bool(row_def.get("required", False)),
+                "options": row_def.get("options") or None,
                 "_separator": row_def.get("separator", ", "),
                 "_columns": columns,
                 "_grid_config": grid_config,
@@ -163,33 +201,47 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             if not sec_key or not row_id or sec_key not in section_rows:
                 continue
             target = next((r for r in section_rows[sec_key] if r["id"] == row_id), None)
-            if not target or target.get("source") != "step_result":
+            if not target:
                 continue
 
             obs_type = target["observationType"]
+
+            # Grid cell mapping — targets one specific (col_index, grid_row_index) cell in the LAST
+            # column of a "configure_columns" grid, instead of a whole row (each grid row needs its
+            # own step mapping).
+            col_index = qc_map.get("col_index")
+            grid_row_index = qc_map.get("grid_row_index")
+            if obs_type == "grid" and col_index is not None and grid_row_index is not None:
+                grid_cfg = target.get("_grid_config") or {}
+                grid_rows_cfg = grid_cfg.get("rows") or []
+                last_col_idx = len(grid_cfg.get("col_headers") or []) - 1
+                if col_index != last_col_idx or grid_row_index < 0 or grid_row_index >= len(grid_rows_cfg):
+                    continue
+                cell_cfg = grid_rows_cfg[grid_row_index]
+                if (cell_cfg.get("cell_source") or "manual") != "step_result":
+                    continue
+                cell_type = cell_cfg.get("cell_type") or "text"
+                cell_key = (sec_key, row_id, col_index, grid_row_index)
+                step_hit_keys.add(cell_key)
+                if cell_type == "text":
+                    val = _extract_text_value(ai_analysis, ocr_text, qc_map.get("extraction_key") or "")
+                    if val:
+                        existing = text_acc.get(cell_key, [])
+                        if val not in existing:
+                            existing.append(val)
+                        text_acc[cell_key] = existing
+                else:
+                    symbol_acc[cell_key] = _worse_symbol(symbol_acc.get(cell_key), _status_to_symbol(status))
+                continue
+
+            if target.get("source") != "step_result":
+                continue
+
             key = (sec_key, row_id)
             step_hit_keys.add(key)
 
             if obs_type == "text":
-                extraction_key = qc_map.get("extraction_key") or ""
-                dv = ai_analysis.get("detected_values") or {}
-                _skip = {"true", "false", "none", "null"}
-                extracted_parts = []
-                # Try specific extraction_key(s) first
-                if extraction_key and isinstance(dv, dict):
-                    for ek in [k.strip() for k in extraction_key.split(",") if k.strip()]:
-                        raw = dv.get(ek)
-                        if raw is not None:
-                            raw_str = str(raw).strip()
-                            if raw_str and raw_str.lower() not in _skip:
-                                extracted_parts.append(raw_str)
-                # Fallback: if no value found (key missing or not configured) show all detected fields
-                if not extracted_parts and isinstance(dv, dict):
-                    for k, v in dv.items():
-                        raw_str = str(v).strip() if v is not None else ""
-                        if raw_str and raw_str.lower() not in _skip:
-                            extracted_parts.append(f"{k}: {raw_str}")
-                val = "; ".join(extracted_parts) if extracted_parts else (ocr_text or None)
+                val = _extract_text_value(ai_analysis, ocr_text, qc_map.get("extraction_key") or "")
                 if val:
                     existing = text_acc.get(key, [])
                     if val not in existing:
@@ -235,6 +287,25 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                     configured = bool(row["observation"])
                     if not configured and row.get("required"):
                         row["observation"] = "/"
+
+            if row["observationType"] == "grid":
+                grid_cfg = row.get("_grid_config") or {}
+                if grid_cfg.get("configure_columns") and isinstance(row["observation"], list):
+                    grid_rows_cfg = grid_cfg.get("rows") or []
+                    last_col_idx = len(grid_cfg.get("col_headers") or []) - 1
+                    for gi, obs_row in enumerate(row["observation"]):
+                        if last_col_idx < 0 or last_col_idx >= len(obs_row):
+                            continue
+                        cell_cfg = grid_rows_cfg[gi] if gi < len(grid_rows_cfg) else {}
+                        if (cell_cfg.get("cell_source") or "manual") != "step_result":
+                            continue
+                        cell_key = (sec_key, row["id"], last_col_idx, gi)
+                        cell_type = cell_cfg.get("cell_type") or "text"
+                        if cell_type == "text":
+                            obs_row[last_col_idx] = row["_separator"].join(text_acc.get(cell_key, []))
+                        else:
+                            obs_row[last_col_idx] = symbol_acc.get(cell_key) or ""
+
             out = {
                 "id": row["id"],
                 "check_point": row["check_point"],

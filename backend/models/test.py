@@ -6,7 +6,6 @@ MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB
 
 class TestSessionCreate(BaseModel):
     product_id: str
-    sensor_count: Optional[int] = None
     power_supply: Optional[str] = None
     serial_number: Optional[str] = None
     custom_values: Optional[Dict[str, Any]] = None
@@ -52,7 +51,7 @@ class TestSessionResponse(BaseModel):
     id: str
     product_id: str
     product_name: str
-    sensor_count: Optional[int] = None
+    model_name: Optional[str] = None
     power_supply: Optional[str] = None
     serial_number: Optional[str] = None
     custom_values: Optional[Dict[str, Any]] = None
@@ -68,3 +67,5 @@ class TestSessionResponse(BaseModel):
 
 class ReAnalyzeRequest(BaseModel):
     step_id: str
+    force_gemini: bool = False  # bypass OCR-config routing and use Gemini instead — a manual
+                                 # escape hatch for when PaddleOCR genuinely can't read a step

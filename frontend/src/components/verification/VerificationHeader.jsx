@@ -7,6 +7,9 @@ const TEST_STATUS_BADGE = {
   failed: "bg-red-500/10 text-red-600",
 };
 
+const formatKey = (key) =>
+  key.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+
 export const VerificationHeader = ({
   test,
   completedCount,
@@ -15,6 +18,14 @@ export const VerificationHeader = ({
   onDownloadPdf,
   onCompleteTest
 }) => {
+  const tags = [];
+  if (test.serial_number) tags.push({ label: "S/N", value: test.serial_number });
+  if (test.power_supply) tags.push({ label: "Power", value: test.power_supply });
+  for (const [key, val] of Object.entries(test.custom_values || {})) {
+    if (!val && val !== 0) continue;
+    tags.push({ label: formatKey(key), value: String(val) });
+  }
+
   return (
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" data-testid="verification-header">
       <div className="flex items-center gap-4">
@@ -23,11 +34,14 @@ export const VerificationHeader = ({
         </Button>
         <div>
           <h2 className="text-xl font-bold tracking-tight">{test.product_name}</h2>
-          <p className="text-sm text-muted-foreground">
-            SN: <span className="font-mono">{test.serial_number || "N/A"}</span> •
-            {test.sensor_count} Sensor{test.sensor_count > 1 ? "s" : ""} •
-            {test.power_supply}
-          </p>
+          <div className="flex flex-wrap gap-1 mt-0.5">
+            {tags.map((tag, i) => (
+              <span key={i} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{tag.label}:</span>
+                {tag.value}
+              </span>
+            ))}
+          </div>
         </div>
       </div>
 
