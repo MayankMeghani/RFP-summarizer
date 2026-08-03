@@ -47,7 +47,7 @@ POSITION_RATIO_TOLERANCE = 0.6  # relative deviation allowed, e.g. 0.6 = ±60%
 # ─────────────────────────── helpers ────────────────────────────────────────
 
 def _strip_ws(s: str) -> str:
-    """Remove all whitespace. PaddleOCR is inconsistent about inserting spaces
+    """Remove all whitespace. The underlying OCR engine is inconsistent about inserting spaces
     within a line between two different photos of the same physical label
     (e.g. "2 Point" in one read, "2Point" in another) — every comparison in
     this module should be blind to that, since it's noise, not a real
@@ -69,6 +69,29 @@ def _strip_ws_with_map(s: str):
 
 def _sim(a: str, b: str) -> float:
     return SequenceMatcher(None, _strip_ws(a).lower(), _strip_ws(b).lower()).ratio()
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Levenshtein distance (substitutions/insertions/deletions). Used for
+    Fixed-type matching instead of a fuzzy ratio: "at most 1 character wrong"
+    is a precise, length-independent bar — a ratio threshold like 0.85 tolerates
+    more wrong characters as the string gets longer, which isn't what we want
+    for a serial/model number where every character is meant to be exact."""
+    if a == b:
+        return 0
+    m, n = len(a), len(b)
+    if m == 0:
+        return n
+    if n == 0:
+        return m
+    prev = list(range(n + 1))
+    for i in range(1, m + 1):
+        curr = [i] + [0] * n
+        for j in range(1, n + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+        prev = curr
+    return prev[n]
 
 
 def _bbox_center(bbox) -> tuple:
@@ -272,56 +295,24 @@ def _split_range(combined: str) -> tuple:
     return anchor, suffix
 
 
-def _split_similar(combined: str, example: str):
-    """
-    Right-to-left split for Similar rules.
-    Derives shape from example, searches the combined text for a span matching it.
-    Returns (anchor, shape).
-    Returns ("", shape) when no clean split is found — standalone rule.
-    """
-    if not example or not combined:
-        return "", _derive_shape(example or combined)
-
-    shape = _derive_shape(example.strip())
-    val_len = len(shape)
-    tolerance = max(1, val_len // 5)
-    text = combined.strip()
-
-    # Search right-to-left for a window matching the shape (exact length first, then ±tol)
-    for wlen in range(val_len, max(1, val_len - tolerance) - 1, -1):
-        for start in range(len(text) - wlen, -1, -1):
-            candidate = text[start: start + wlen]
-            if _shape_matches(shape, candidate):
-                anchor = text[:start].strip()
-                return anchor, shape
-
-    # Fallback: fuzzy similarity scan — only trust it if score is high enough
-    # to indicate the combined text really contains a distinct anchor + value.
-    # A low score means the whole combined text IS the value (no anchor present).
-    best_score, best_start = 0.0, 0
-    for start in range(max(0, len(text) - val_len - tolerance), len(text)):
-        candidate = text[start: start + val_len]
-        score = _sim(candidate, example.strip())
-        if score > best_score:
-            best_score, best_start = score, start
-
-    if best_score < 0.60 or best_start == 0:
-        # Can't reliably identify where the value starts — treat as standalone
-        return "", shape
-
-    anchor = text[:best_start].strip()
-    return anchor, shape
-
-
 def process_rules(rules: list) -> list:
     """
     Config-time: enrich each rule with derived 'anchor' (and 'shape' for Similar).
-    A 2-chip rule whose anchor comes back empty (neither chip is a label for
-    the other — both chips together ARE the value) also gets a 'position_pair'
-    geometry, since text adjacency can't reliably locate a compound value in a
-    photo with multiple separate label groups (see module docstring).
-    Called when a step is created or updated.
-    Idempotent — safe to re-run.
+
+    Fixed: a 2-chip rule whose anchor comes back empty (neither chip is a
+    label for the other — both chips together ARE the value, e.g. a compound
+    sticker like "Chlorine"+"Inlet") also gets a 'position_pair' geometry,
+    since text adjacency can't reliably locate a compound value in a photo
+    with multiple separate label groups (see module docstring).
+
+    Similar/Range: no such ambiguity, so neither ever needs position_pair.
+    Similar always treats the first selected chip as the label, the second as
+    the value. Range picks whichever chip holds a digit as the value and the
+    other as the label, deriving 'anchor' (label before the value) or
+    'anchor_suffix' (label after it, e.g. a multimeter's "DC" indicator)
+    depending on which chip that was.
+
+    Called when a step is created or updated. Idempotent — safe to re-run.
     """
     enriched = []
     for rule in rules:
@@ -342,17 +333,52 @@ def process_rules(rules: list) -> list:
             r["anchor"] = anchor
 
         elif rtype == "range":
-            anchor, suffix = _split_range(combined)
-            r["anchor"] = anchor
-            if suffix:
-                r["anchor_suffix"] = suffix
+            if len(extracted) == 2:
+                # Convention: whichever chip holds a digit is the live reading
+                # (the value); the other is the label — and which SIDE it's on
+                # falls out of which chip that was, since a Range label can
+                # legitimately sit before the value ("Running Current: 20.1")
+                # or after it (a multimeter's own "DC" mode indicator right
+                # after the reading, "7.96 DC"). No geometry needed either way.
+                text_a = (extracted[0].get("text") or "").strip()
+                text_b = (extracted[1].get("text") or "").strip()
+                a_has_digit = bool(re.search(r"\d", text_a))
+                b_has_digit = bool(re.search(r"\d", text_b))
+                if a_has_digit and not b_has_digit:
+                    r["anchor"] = ""
+                    r["anchor_suffix"] = text_b
+                elif b_has_digit and not a_has_digit:
+                    r["anchor"] = text_a
+                    r.pop("anchor_suffix", None)
+                else:
+                    # Ambiguous (both or neither chip has a digit) — fall back
+                    # to a deterministic default rather than guessing further.
+                    r["anchor"] = text_a
+                    r.pop("anchor_suffix", None)
+            else:
+                # Single chip — split its own text for an embedded suffix
+                # (e.g. "7.96 DC" captured as one bbox).
+                anchor, suffix = _split_range(combined)
+                r["anchor"] = anchor
+                if suffix:
+                    r["anchor_suffix"] = suffix
 
         elif rtype == "similar":
-            anchor, shape = _split_similar(combined, r.get("value", ""))
+            if len(extracted) == 2:
+                # Convention: the first selected chip is always the label, the
+                # second is the value being shape-checked — no more guessing
+                # which chip is which from the combined text.
+                anchor = (extracted[0].get("text") or "").strip()
+                shape_source = r.get("value") or extracted[1].get("text") or ""
+            else:
+                # Single chip (or none selected) — nothing to anchor on, pure
+                # shape search across the whole photo at evaluation time.
+                anchor = ""
+                shape_source = r.get("value") or combined
             r["anchor"] = anchor
-            r["shape"] = shape
+            r["shape"] = _derive_shape(shape_source.strip())
 
-        if (len(extracted) == 2 and not r.get("anchor")
+        if (rtype == "fixed" and len(extracted) == 2 and not r.get("anchor")
                 and extracted[0].get("bbox") and extracted[1].get("bbox")):
             r["position_pair"] = _pair_geometry(extracted[0]["bbox"], extracted[1]["bbox"])
             logger.debug("[OCR config] rule '%s' position_pair=%r", r.get("label"), r["position_pair"])
@@ -464,29 +490,37 @@ def _extract_candidate(text: str, start: int, ref_len: int) -> str:
 
 
 def _evaluate_fixed(candidate: str, expected: str):
-    elen = len(expected)
-    direct_sim = _sim(candidate, expected)
-    if direct_sim >= 0.85:
-        return True, f"similarity={direct_sim:.2f}"
+    """Sticker/nameplate matching: whitespace-blind, at most 1 character wrong
+    (substitution, insertion, or deletion) — a precise bar regardless of the
+    value's length, not a fuzzy ratio that grows more permissive as the string
+    gets longer."""
+    cand = _strip_ws(candidate).lower()
+    exp = _strip_ws(expected).lower()
+    elen = len(exp)
+    dist = _edit_distance(cand, exp)
+    if dist <= 1:
+        return True, f"edit distance={dist}"
     # Candidate may be wider than expected (OCR trailing chars) — check prefix match
-    if len(candidate) > elen:
-        prefix_sim = _sim(candidate[:elen].strip(), expected)
-        if prefix_sim >= 0.85:
-            return True, f"similarity={prefix_sim:.2f} (prefix match)"
-    return False, f"similarity={direct_sim:.2f} (threshold 0.85)"
+    if len(cand) > elen:
+        prefix_dist = _edit_distance(cand[:elen], exp)
+        if prefix_dist <= 1:
+            return True, f"edit distance={prefix_dist} (prefix match)"
+    return False, f"edit distance={dist} (threshold 1)"
 
 
-def _evaluate_similar(candidate: str, value: str, shape: str):
+def _evaluate_similar(candidate: str, shape: str):
+    """Structural check only — no fuzzy fallback. The candidate must be the
+    exact same length as the shape, with each position the right character
+    class (digit where the example had a digit, alnum where it had a letter,
+    exact literal for anything else). A truncated or wrong-class read is a
+    real fail, not something to rescue with a similarity score."""
     shape_ok = _shape_matches(shape, candidate)
-    sim = _sim(candidate, value)
     # Extraction window is sometimes wider than the value — try trimming to shape length
     if not shape_ok and shape and len(candidate) > len(shape):
         trimmed = candidate[:len(shape)].strip()
         if _shape_matches(shape, trimmed):
             shape_ok = True
-            sim = _sim(trimmed, value)
-    passed = shape_ok or sim >= 0.70
-    return passed, f"shape_match={shape_ok}, similarity={sim:.2f}"
+    return shape_ok, f"shape_match={shape_ok}"
 
 
 def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
@@ -498,7 +532,10 @@ def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
 
     m = re.search(r"[-+]?\d+\.?\d*", num_text)
     if not m:
-        return None, f"no number found in candidate '{candidate}'"
+        # Text was found (candidate is non-empty by the time we get here) but
+        # none of it is a number at all — a definite fail, not inconclusive:
+        # OCR read something, it just isn't a valid reading for this rule.
+        return False, f"no number found in candidate '{candidate}'"
 
     try:
         num = float(m.group())
@@ -524,6 +561,48 @@ def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
     return passed, f"value={num} <= max={hi}"
 
 
+def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str):
+    """
+    Fully standalone Range rule (no anchor or suffix at all to key off) —
+    there's no reliable way to identify which single number in a busy photo
+    is "the" reading, so test every number found anywhere against the
+    configured bounds and pass if any one satisfies them. Unit is optional:
+    if configured, it's stripped from the text first; if not, the
+    digit-extraction regex already stops at the first non-digit character on
+    its own (e.g. "24V" -> "24"), so a directly-attached unit doesn't need
+    the field to be filled in to parse correctly.
+    Returns (passed, found, reason).
+    """
+    try:
+        lo = float(min_s) if min_s not in (None, "") else None
+        hi = float(max_s) if max_s not in (None, "") else None
+    except ValueError:
+        return None, None, "invalid min/max configuration"
+    if lo is None and hi is None:
+        return None, None, "no range bounds configured"
+
+    num_text = text
+    if unit:
+        num_text = re.sub(re.escape(unit.strip()), "", text, flags=re.IGNORECASE)
+
+    candidates = [m.group() for m in re.finditer(r"[-+]?\d+\.?\d*", num_text)]
+    if not candidates:
+        return False, text.strip(), "no number found anywhere in this photo"
+
+    for raw in candidates:
+        num = float(raw)
+        if lo is not None and hi is not None:
+            in_range = lo <= num <= hi
+        elif lo is not None:
+            in_range = num >= lo
+        else:
+            in_range = num <= hi
+        if in_range:
+            return True, raw, f"value={num} within range (checked {len(candidates)} number(s) found in photo)"
+
+    return False, ", ".join(candidates), f"none of {len(candidates)} number(s) found fall in range=[{lo}, {hi}]"
+
+
 def _find_standalone(text: str, rule: dict):
     """
     Sliding-window search for rules with no anchor. The window is always
@@ -535,66 +614,124 @@ def _find_standalone(text: str, rule: dict):
     """
     rtype = rule.get("type", "fixed")
 
+    # In every branch below: "no text at all detected" stays inconclusive
+    # (OCR genuinely captured nothing — blank/failed capture, can't tell pass
+    # from fail). But once there IS text, the closest/best candidate is always
+    # surfaced and handed to the strict type-specific evaluator — even a very
+    # poor match becomes a definite fail, not an inconclusive shrug, since OCR
+    # clearly worked and simply found nothing resembling the expected value.
+
     if rtype == "fixed":
         expected = _strip_ws((rule.get("value") or "").strip())
         if not expected:
             return None, "no expected value configured"
+        expected_lower = expected.lower()
         # Search on whitespace-stripped text: a window that happens to catch a
         # stray space would otherwise score artificially high once _sim strips
         # it internally (comparing against a shorter effective string) — see
         # module docstring for why spacing is treated as noise here.
         stripped_text = _strip_ws(text)
+        if not stripped_text:
+            return None, "no text detected in this capture"
         wlen = len(expected)
-        best_score, best_span = 0.0, None
-        for start in range(len(stripped_text) - wlen + 1):
-            window = stripped_text[start: start + wlen]
-            score  = _sim(window, expected)
-            if score > best_score:
-                best_score, best_span = score, window
-        if best_score < 0.75:
-            return None, f"'{expected}' not found in text (best similarity={best_score:.2f})"
-        return best_span, f"sliding window match (similarity={best_score:.2f})"
+        if len(stripped_text) <= wlen:
+            # Text shorter than the expected value — no full-length window
+            # exists, so evaluate the whole thing as-is (edit distance against
+            # a shorter string will correctly fail it).
+            best_span = stripped_text
+            best_dist = _edit_distance(stripped_text.lower(), expected_lower)
+        else:
+            best_dist, best_span = None, None
+            for start in range(len(stripped_text) - wlen + 1):
+                window = stripped_text[start: start + wlen]
+                dist = _edit_distance(window.lower(), expected_lower)
+                if best_dist is None or dist < best_dist:
+                    best_dist, best_span = dist, window
+                    if best_dist == 0:
+                        break
+        return best_span, f"closest match (edit distance={best_dist})"
 
     elif rtype == "similar":
         value = (rule.get("value") or "").strip()
         shape = rule.get("shape") or _derive_shape(value)
-        wlen  = len(shape)
-        # Exact shape match first
+        if not shape:
+            return None, "no shape configured"
+        if not text.strip():
+            return None, "no text detected in this capture"
+        wlen = len(shape)
+        if len(text) <= wlen:
+            return text.strip(), "no span matching shape found in this photo"
+        # Exact shape match only — no fuzzy locate fallback.
         for start in range(len(text) - wlen + 1):
             candidate = text[start: start + wlen]
             if _shape_matches(shape, candidate):
                 return candidate, "shape match"
-        # Fuzzy fallback
-        best_score, best_span = 0.0, None
-        for start in range(len(text) - wlen + 1):
-            window = text[start: start + wlen]
-            score  = _sim(window, value)
-            if score > best_score:
-                best_score, best_span = score, window
-        if best_score < 0.60:
-            return None, f"no span matching shape '{shape}' found (best similarity={best_score:.2f})"
-        return best_span, f"fuzzy shape match (similarity={best_score:.2f})"
+        # No exact shape match anywhere — still surface a candidate so it gets
+        # evaluated (and fails _evaluate_similar's strict check) rather than
+        # staying inconclusive, since OCR clearly detected text in this photo.
+        return text[:wlen], "no exact shape match found in this photo"
 
     elif rtype == "range":
+        if not text.strip():
+            return None, "no text detected in this capture"
         # Prefer a number immediately followed by the suffix seen at config
         # time (e.g. a multimeter's own mode indicator "DC" right after its
         # reading) over just grabbing the first number anywhere — much more
         # precise if anything else in frame happens to show a number too.
         suffix = (rule.get("anchor_suffix") or "").strip()
-        if suffix:
-            for m in re.finditer(r"[-+]?\d+\.?\d*", text):
-                # Skip past separator punctuation between the number and the
-                # suffix word (e.g. "7.25, DC" — the comma+space shouldn't
-                # count against the match).
-                tail = text[m.end(): m.end() + len(suffix) + 5].strip().lstrip(",;: ")
-                if tail and _sim(tail[:len(suffix)], suffix) >= 0.7:
-                    return m.group(), f"number followed by '{suffix}' found"
+        near_suffix = _find_number_near_suffix(text, suffix)
+        if near_suffix:
+            return near_suffix, f"number followed by '{suffix}' found"
         m = re.search(r"[-+]?\d+\.?\d*", text)
-        if not m:
-            return None, "no number found in text"
-        return m.group(), "first number found"
+        if m:
+            return m.group(), "first number found"
+        # No number anywhere in the photo at all — still surface the text so
+        # _evaluate_range fails it explicitly, rather than staying
+        # inconclusive when OCR clearly detected text, just none of it numeric.
+        return text.strip(), "no number found anywhere in this photo"
 
     return None, f"unknown type '{rtype}'"
+
+
+def _find_number_near_suffix(text: str, suffix: str) -> str | None:
+    """Search the full flattened text for a number immediately followed by
+    something matching `suffix` (e.g. a multimeter's mode indicator "DC" right
+    after its reading). Unlike the bare "first number anywhere" fallback, this
+    only returns a match when the suffix text is actually present and
+    adjacent — safe to use even for rules whose photo has several unrelated
+    numbers in frame, since it doesn't fire on ambiguity alone."""
+    suffix = suffix.strip()
+    if not suffix:
+        return None
+    for m in re.finditer(r"[-+]?\d+\.?\d*", text):
+        # Skip past separator punctuation between the number and the suffix
+        # word (e.g. "7.25, DC" — the comma+space shouldn't count against it).
+        tail = text[m.end(): m.end() + len(suffix) + 5].strip().lstrip(",;: ")
+        if tail and _sim(tail[:len(suffix)], suffix) >= 0.7:
+            return m.group()
+    return None
+
+
+def _find_sequential_pair(text: str, first: str, second: str, max_gap: int = 20) -> bool:
+    """
+    Bounded-gap fallback for a compound 2-chip Fixed/Similar label (e.g.
+    "Chlorine" + "Inlet") when bbox geometry can't place the pair — one chip
+    can occasionally fail to be detected clearly enough for reliable geometry
+    even when it's ordinary printed text (glare, partial occlusion).
+
+    Locates `first`, then requires `second` within `max_gap` characters after
+    it in the flattened OCR text — a text-distance proxy for physical
+    adjacency. Close enough to absorb incidental interposed content (a stray
+    number, a short word) without matching two unrelated occurrences on
+    opposite sides of a busy multi-label photo, which an unbounded "both words
+    appear somewhere" check would risk.
+    """
+    end_pos, _score = _find_anchor_pos(text, first)
+    if end_pos < 0:
+        return False
+    window = text[end_pos: end_pos + len(_strip_ws(second)) + max_gap]
+    pos2, _score2 = _find_anchor_pos(window, second)
+    return pos2 >= 0
 
 
 def _evaluate_rule(rule: dict, combined: str, lines: list = None):
@@ -609,19 +746,44 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
     # ── Locate value candidate ──
     anchor_end_pos = None  # track for before-anchor fallback
     if position_pair:
-        # Range rules have no fixed "value" to disambiguate with (the number
-        # is what's being read, it's expected to change) — use the constant
-        # suffix/unit instead (e.g. a multimeter's "DC" mode indicator).
-        text_hint = rule.get("anchor_suffix") or rule.get("unit") if rtype == "range" else rule.get("value")
-        match = _find_position_pair_match(lines or [], position_pair, expected_text=text_hint)
+        # position_pair is only ever derived for Fixed rules (see
+        # process_rules) — Range and Similar both resolve to a normal anchor
+        # deterministically, so they never reach this branch.
+        match = _find_position_pair_match(lines or [], position_pair, expected_text=rule.get("value"))
         if not match:
-            return {"passed": None, "found": None,
-                    "reason": "could not locate the two-field layout by relative position"}
-        line_a, line_b = match
-        candidate = f"{line_a.get('text', '')} {line_b.get('text', '')}".strip()
+            # Geometry alone couldn't place the pair (e.g. a chip wasn't
+            # detected clearly enough in this capture to derive reliable
+            # geometry). Fall back to the two reference chips' own text
+            # ("Chlorine" + "Inlet"), found within a bounded gap of each other
+            # — a text-distance proxy for physical adjacency, tolerant of a
+            # little interposed content but not of matching two unrelated
+            # occurrences on opposite sides of a busy multi-label photo.
+            fb_candidate = None
+            extracted = rule.get("extracted_values") or []
+            if len(extracted) == 2:
+                chip_a = (extracted[0].get("text") or "").strip()
+                chip_b = (extracted[1].get("text") or "").strip()
+                if chip_a and chip_b and _find_sequential_pair(combined, chip_a, chip_b):
+                    fb_candidate = f"{chip_a} {chip_b}".strip()
+            if fb_candidate is None:
+                return {"passed": None, "found": None,
+                        "reason": "could not locate the two-field layout by relative position"}
+            candidate = fb_candidate
+        else:
+            line_a, line_b = match
+            candidate = f"{line_a.get('text', '')} {line_b.get('text', '')}".strip()
     elif anchor:
         end_pos, score = _find_anchor_pos(combined, anchor)
         if end_pos < 0:
+            anchor_reason = ("ambiguous (multiple close matches)" if end_pos == -2
+                              else f"not found (best similarity={score:.2f})")
+            if rtype == "range":
+                # A configured prefix label that's simply missing from this
+                # capture is a stronger "something's off" signal than the
+                # no-label-at-all case — stay inconclusive rather than
+                # guessing at some other number in a busy photo.
+                return {"passed": None, "found": None,
+                        "reason": f"anchor '{anchor}' {anchor_reason}"}
             # The label is a locating aid, not something being verified itself
             # — if it can't be confidently placed (missing, or ambiguous with
             # several equally-good matches), don't give up yet. Fall back to
@@ -630,8 +792,6 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
             # in the text.
             fb_candidate, fb_reason = _find_standalone(combined, rule)
             if fb_candidate is None:
-                anchor_reason = ("ambiguous (multiple close matches)" if end_pos == -2
-                                  else f"not found (best similarity={score:.2f})")
                 return {"passed": None, "found": None,
                         "reason": f"anchor '{anchor}' {anchor_reason}; value not found either ({fb_reason})"}
             candidate = fb_candidate
@@ -653,6 +813,31 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
             if not candidate:
                 return {"passed": None, "found": None,
                         "reason": "anchor found but nothing follows it"}
+    elif rtype == "range" and rule.get("anchor_suffix"):
+        # Suffix-only anchor (e.g. a multimeter's "DC" mode indicator chip
+        # selected after the reading chip) — search specifically for "number
+        # immediately followed by the suffix" first, since that's the most
+        # precise signal available. If the suffix genuinely isn't detected
+        # this capture, fall back the same way as the other label-not-found
+        # cases: test every number in the photo, pass if any satisfies bounds.
+        suffix = rule.get("anchor_suffix")
+        candidate = _find_number_near_suffix(combined, suffix)
+        if candidate is None:
+            passed, found, reason = _evaluate_range_any(
+                combined, rule.get("min", ""), rule.get("max", ""), rule.get("unit", "")
+            )
+            return {"passed": passed, "found": found, "reason": reason}
+    elif rtype == "range":
+        # Fully standalone Range rule — no anchor or suffix at all to key off,
+        # so there's no way to identify a single "right" number ahead of time.
+        # Test every number found anywhere in the photo and pass if any one
+        # satisfies the configured bounds, rather than committing to just the
+        # first number encountered (which risks a false fail if something
+        # unrelated happens to appear earlier in reading order).
+        passed, found, reason = _evaluate_range_any(
+            combined, rule.get("min", ""), rule.get("max", ""), rule.get("unit", "")
+        )
+        return {"passed": passed, "found": found, "reason": reason}
     else:
         # Standalone — sliding window search across full text
         candidate, reason = _find_standalone(combined, rule)
@@ -671,7 +856,7 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
             shape = rule.get("shape") or _derive_shape(value)
             if not value and not shape:
                 return None, "no value/shape configured"
-            return _evaluate_similar(cand, value, shape)
+            return _evaluate_similar(cand, shape)
         if rtype == "range":
             return _evaluate_range(cand, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""))
         return None, f"unknown type '{rtype}'"

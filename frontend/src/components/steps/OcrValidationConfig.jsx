@@ -27,6 +27,24 @@ const EMPTY_FORM = {
 
 const chipKey = (d) => `${d.text}__${d.confidence}`;
 
+async function hashImage(base64) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(base64));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Fixed: 2 chips are the whole compound value, joined ("TURBIDITY" + "INLET" -> "TURBIDITY INLET").
+// Similar: 2 chips are label + value (first chip is always the label by convention) — only the
+// value chip's text seeds the example/shape, not the label.
+// Range has no free-text "value" field (min/max/unit instead) — nothing to auto-populate.
+const computeAutoValue = (extractedValues, type) => {
+  if (type === "range") return null;
+  if (extractedValues.length === 2) {
+    return type === "similar" ? extractedValues[1].text : extractedValues.map((v) => v.text).join(" ");
+  }
+  if (extractedValues.length === 1) return extractedValues[0].text;
+  return "";
+};
+
 export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase64 }) => {
   const [detecting, setDetecting]     = useState(false);
   const [detected, setDetected]       = useState([]);
@@ -49,19 +67,41 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
         { image_base64: base64 },
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      setDetected(res.data.lines || []);
+      const lines = res.data.lines || [];
+      setDetected(lines);
+      return lines;
     } catch {
       setDetectError("OCR detection failed — make sure the backend OCR service is running.");
+      return null;
     } finally {
       setDetecting(false);
     }
   }, [token]);
 
+  // OCR detection is a paid cloud call — persist the result on the step
+  // (keyed to a hash of the reference image) so opening this form again
+  // reuses it instead of re-running OCR every time. Only a genuinely new
+  // reference image upload (different hash) triggers a fresh call.
   useEffect(() => {
     if (!config.enabled || !referenceImageBase64) return;
     if (referenceImageBase64 === prevRefImage.current) return;
     prevRefImage.current = referenceImageBase64;
-    runDetection(referenceImageBase64);
+
+    let cancelled = false;
+    (async () => {
+      const hash = await hashImage(referenceImageBase64);
+      if (cancelled) return;
+      if (config.detected_chips_hash === hash && config.detected_chips?.length) {
+        setDetected(config.detected_chips);
+        return;
+      }
+      const lines = await runDetection(referenceImageBase64);
+      if (!cancelled && lines) {
+        update({ detected_chips: lines, detected_chips_hash: hash });
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.enabled, referenceImageBase64, runDetection]);
 
   const handleToggle = (enabled) => {
@@ -88,7 +128,12 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       const newValues = detected
         .filter((det) => selectedKeys.has(chipKey(det)))
         .map(({ text, confidence, bbox }) => ({ text, confidence, bbox }));
-      return { ...f, extracted_values: newValues };
+      const autoValue = computeAutoValue(newValues, f.type);
+      return {
+        ...f,
+        extracted_values: newValues,
+        ...(autoValue !== null ? { value: autoValue } : {}),
+      };
     });
   };
 
@@ -197,7 +242,13 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
               />
               <Select
                 value={form.type}
-                onValueChange={(v) => setForm({ ...form, type: v, value: "", min: "", max: "" })}
+                onValueChange={(v) => setForm((f) => ({
+                  ...f,
+                  type: v,
+                  value: computeAutoValue(f.extracted_values, v) ?? "",
+                  min: "",
+                  max: "",
+                }))}
               >
                 <SelectTrigger className="h-8 text-xs w-28 shrink-0">
                   <SelectValue />

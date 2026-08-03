@@ -24,6 +24,14 @@ COOKIE_SAMESITE = "none" if COOKIE_SECURE else "lax"
 # Gemini
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-flash-latest')
 
+# Azure AI Document Intelligence (OCR)
+AZURE_DOCUMENT_AI_ENDPOINT = os.environ.get(
+    'AZURE_DOCUMENT_AI_ENDPOINT', 'https://skyai-document-ai.cognitiveservices.azure.com'
+).rstrip('/')
+AZURE_DOCUMENT_AI_KEY = os.environ.get('AZURE_DOCUMENT_AI_KEY', '')
+if not AZURE_DOCUMENT_AI_KEY:
+    logging.warning("[OCR] AZURE_DOCUMENT_AI_KEY not set! OCR-config steps will fail until it is added to .env.")
+
 # S3-compatible storage (DigitalOcean Spaces)
 S3_ENDPOINT = os.environ.get('S3_ENDPOINT', 'https://sgp1.digitaloceanspaces.com')
 S3_BUCKET = os.environ.get('S3_BUCKET', 'verify-pro')

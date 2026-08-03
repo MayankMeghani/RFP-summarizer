@@ -464,7 +464,7 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
     is_ocr_step = bool(ocr_config.get("enabled") and ocr_config.get("rules")) and not force_gemini
 
     if is_ocr_step:
-        # OCR-config steps are decided entirely by PaddleOCR + Python verdicts —
+        # OCR-config steps are decided entirely by Azure Document Intelligence OCR + Python verdicts —
         # no Gemini fallback. A step that can't be read confidently ends up
         # "warning" (inconclusive), same as any other unreadable OCR field,
         # for the QC engineer to Manual Accept/Reject.
