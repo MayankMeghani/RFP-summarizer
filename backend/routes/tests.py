@@ -350,10 +350,11 @@ def _ocr_validation_to_ai_analysis(ocr_val_result: dict) -> dict:
     for r in results:
         found = r.get("found")
         detected_values[r["label"]] = found if found is not None else "unreadable"
+        expected = r.get("expected")
         if r["passed"] is False:
-            issues.append(f"{r['label']}: read '{found}' — {r.get('reason')}")
+            issues.append(f"{r['label']}: read '{found}' — expected '{expected}' — {r.get('reason')}")
         elif r["passed"] is None:
-            issues.append(f"{r['label']}: could not be read — {r.get('reason')}")
+            issues.append(f"{r['label']}: could not be read — expected '{expected}' — {r.get('reason')}")
 
     overall = ocr_val_result.get("passed")
     if overall is True:
@@ -374,6 +375,7 @@ def _ocr_validation_to_ai_analysis(ocr_val_result: dict) -> dict:
     ocr_results = [{
         "label": r["label"],
         "found": r.get("found"),
+        "expected": r.get("expected"),
         "passed": r["passed"],
         "reason": r.get("reason"),
     } for r in results]
@@ -464,7 +466,7 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
     is_ocr_step = bool(ocr_config.get("enabled") and ocr_config.get("rules")) and not force_gemini
 
     if is_ocr_step:
-        # OCR-config steps are decided entirely by PaddleOCR + Python verdicts —
+        # OCR-config steps are decided entirely by Azure Document Intelligence OCR + Python verdicts —
         # no Gemini fallback. A step that can't be read confidently ends up
         # "warning" (inconclusive), same as any other unreadable OCR field,
         # for the QC engineer to Manual Accept/Reject.

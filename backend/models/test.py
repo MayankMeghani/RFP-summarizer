@@ -68,4 +68,4 @@ class TestSessionResponse(BaseModel):
 class ReAnalyzeRequest(BaseModel):
     step_id: str
     force_gemini: bool = False  # bypass OCR-config routing and use Gemini instead — a manual
-                                 # escape hatch for when PaddleOCR genuinely can't read a step
+                                 # escape hatch for when the OCR engine genuinely can't read a step
