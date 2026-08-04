@@ -85,18 +85,34 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
   useEffect(() => {
     if (!config.enabled || !referenceImageBase64) return;
     if (referenceImageBase64 === prevRefImage.current) return;
-    prevRefImage.current = referenceImageBase64;
 
     let cancelled = false;
     (async () => {
-      const hash = await hashImage(referenceImageBase64);
+      // crypto.subtle only exists in a secure context (HTTPS, or localhost)
+      // — hashing can throw if the app is reached over plain HTTP from a
+      // non-localhost address. Treat that as "no cache available" rather
+      // than letting it kill detection entirely: still run OCR fresh, just
+      // skip persisting a cache for this browsing context.
+      let hash = null;
+      try {
+        hash = await hashImage(referenceImageBase64);
+      } catch (e) {
+        console.warn("[OCR] Cache hash failed (likely non-secure context) — skipping cache, detecting fresh.", e);
+      }
       if (cancelled) return;
-      if (config.detected_chips_hash === hash && config.detected_chips?.length) {
+      // Only mark this image as "handled" once we know this run wasn't
+      // cancelled (e.g. by React StrictMode's dev-mode mount→cleanup→remount
+      // cycle) — stamping it earlier, before the hash await resolves, left the
+      // ref set with nothing ever actually detected: the cancelled run's own
+      // continuation no-ops, and the guard above then skips the follow-up
+      // remount too, since the ref already "matches".
+      prevRefImage.current = referenceImageBase64;
+      if (hash && config.detected_chips_hash === hash && config.detected_chips?.length) {
         setDetected(config.detected_chips);
         return;
       }
       const lines = await runDetection(referenceImageBase64);
-      if (!cancelled && lines) {
+      if (!cancelled && lines && hash) {
         update({ detected_chips: lines, detected_chips_hash: hash });
       }
     })();

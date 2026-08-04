@@ -96,6 +96,11 @@ const OcrResultsBreakdown = ({ results, combinedText }) => {
                 {r.found != null && (
                   <span className="ml-1.5 font-mono text-muted-foreground">"{r.found}"</span>
                 )}
+                {r.passed !== true && r.expected && (
+                  <p className="text-muted-foreground mt-0.5 opacity-80">
+                    Expected: <span className="font-mono">{r.expected}</span>
+                  </p>
+                )}
                 {r.reason && (
                   <p className="text-muted-foreground mt-0.5 opacity-80">{r.reason}</p>
                 )}

@@ -350,10 +350,11 @@ def _ocr_validation_to_ai_analysis(ocr_val_result: dict) -> dict:
     for r in results:
         found = r.get("found")
         detected_values[r["label"]] = found if found is not None else "unreadable"
+        expected = r.get("expected")
         if r["passed"] is False:
-            issues.append(f"{r['label']}: read '{found}' — {r.get('reason')}")
+            issues.append(f"{r['label']}: read '{found}' — expected '{expected}' — {r.get('reason')}")
         elif r["passed"] is None:
-            issues.append(f"{r['label']}: could not be read — {r.get('reason')}")
+            issues.append(f"{r['label']}: could not be read — expected '{expected}' — {r.get('reason')}")
 
     overall = ocr_val_result.get("passed")
     if overall is True:
@@ -374,6 +375,7 @@ def _ocr_validation_to_ai_analysis(ocr_val_result: dict) -> dict:
     ocr_results = [{
         "label": r["label"],
         "found": r.get("found"),
+        "expected": r.get("expected"),
         "passed": r["passed"],
         "reason": r.get("reason"),
     } for r in results]

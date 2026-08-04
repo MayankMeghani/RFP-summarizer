@@ -199,7 +199,12 @@ def _derive_shape(text: str) -> str:
     """Convert text to positional shape mask.
     Letters → 'A', digits → '9', everything else preserved.
     e.g. "HH:MM" → "AA:AA",  "SC222332" → "AA999999"
-    """
+
+    Whitespace is stripped first, same rationale as _strip_ws: OCR is
+    inconsistent about inserting spaces (e.g. a clock read as "16:29" one
+    capture and "16: 29" the next) — the shape should never encode that
+    noise as a required literal character."""
+    text = _strip_ws(text)
     out = []
     for ch in text:
         if ch.isalpha():
@@ -211,17 +216,25 @@ def _derive_shape(text: str) -> str:
     return "".join(out)
 
 
-def _shape_matches(shape: str, candidate: str) -> bool:
+def _shape_mismatch_count(shape: str, candidate: str):
+    """Count of positions where candidate's character class disagrees with
+    shape (digit expected where a digit wasn't found, etc). Returns None if
+    the lengths differ — not a positional comparison at that point."""
     if len(shape) != len(candidate):
-        return False
+        return None
+    bad = 0
     for s, c in zip(shape, candidate):
         if s == "A" and not c.isalnum():   # A = alphanumeric (letter or digit)
-            return False
-        if s == "9" and not c.isdigit():   # 9 = digit only
-            return False
-        if s not in ("A", "9") and s.lower() != c.lower():
-            return False
-    return True
+            bad += 1
+        elif s == "9" and not c.isdigit():   # 9 = digit only
+            bad += 1
+        elif s not in ("A", "9") and s.lower() != c.lower():
+            bad += 1
+    return bad
+
+
+def _shape_matches(shape: str, candidate: str) -> bool:
+    return _shape_mismatch_count(shape, candidate) == 0
 
 
 # ──────────────────────────── config-time ────────────────────────────────────
@@ -261,40 +274,6 @@ def _split_fixed(combined: str, expected: str):
     return combined.strip(), ""
 
 
-def _split_range(combined: str) -> tuple:
-    """
-    Anchor derivation for Range rules: find the LAST number anywhere in the
-    chip's own text; everything before it is the (prefix) anchor, everything
-    after it is a suffix — e.g. a mode indicator a multimeter shows right
-    next to its reading ("6.90, DC" -> suffix "DC"), or the unit itself
-    ("1579 mV" -> suffix "mV"). Returns (anchor, suffix).
-
-    This is deliberately not "strip the unit, then strip trailing digits" —
-    that only works if the number is the very last thing in the string. A
-    reading with any trailing content after the number would leave that
-    suffix unstripped and the whole string would wrongly become the anchor,
-    including the number itself (which changes every test). Locating the
-    number directly by regex works regardless of what follows it.
-
-    The suffix is kept (not discarded) because when there's no prefix anchor
-    at all (a bare standalone reading like "6.90, DC"), it gives the test-time
-    standalone search something to locate the right number BY — "the number
-    followed by DC" — instead of blindly grabbing the first number anywhere
-    in the whole photo, which can be wrong if anything else in frame shows a
-    number too.
-    """
-    text = combined.strip()
-    if not text:
-        return "", ""
-    matches = list(re.finditer(r"[-+]?\d+\.?\d*", text))
-    if not matches:
-        return text, ""
-    last = matches[-1]
-    anchor = text[:last.start()].strip()
-    suffix = text[last.end():].strip(" ,;:")
-    return anchor, suffix
-
-
 def process_rules(rules: list) -> list:
     """
     Config-time: enrich each rule with derived 'anchor' (and 'shape' for Similar).
@@ -329,8 +308,17 @@ def process_rules(rules: list) -> list:
 
         rtype = r.get("type", "fixed")
         if rtype == "fixed":
-            anchor, _ = _split_fixed(combined, r.get("value", ""))
-            r["anchor"] = anchor
+            if len(extracted) == 2:
+                # Two chips — could be label+value ("Model No."+"SGC1234") or
+                # a compound identifying label where neither is a label for
+                # the other ("Chlorine"+"Inlet"); _split_fixed sorts out which.
+                anchor, _ = _split_fixed(combined, r.get("value", ""))
+                r["anchor"] = anchor
+            else:
+                # Single chip — no label to split out, consistent with
+                # Similar/Range's single-chip case. If a label genuinely
+                # exists, select it as a second chip instead.
+                r["anchor"] = ""
 
         elif rtype == "range":
             if len(extracted) == 2:
@@ -356,12 +344,15 @@ def process_rules(rules: list) -> list:
                     r["anchor"] = text_a
                     r.pop("anchor_suffix", None)
             else:
-                # Single chip — split its own text for an embedded suffix
-                # (e.g. "7.96 DC" captured as one bbox).
-                anchor, suffix = _split_range(combined)
-                r["anchor"] = anchor
-                if suffix:
-                    r["anchor_suffix"] = suffix
+                # Single chip — no label to split out, same as Similar's
+                # single-chip case. Attempting to derive an anchor from the
+                # chip's own text is exactly what let OCR noise (e.g. "23.7
+                # 1", a stray extra digit) get mistaken for a label, silently
+                # discarding the real reading. Leave it anchor-less and let
+                # the test-all-numbers fallback (_evaluate_range_any) handle
+                # it — if a label genuinely exists, select it as a second
+                # chip instead (see the 2-chip branch above).
+                r["anchor"] = ""
 
         elif rtype == "similar":
             if len(extracted) == 2:
@@ -489,6 +480,14 @@ def _extract_candidate(text: str, start: int, ref_len: int) -> str:
     return out
 
 
+def _describe_char_diff(dist: int) -> str:
+    """Plain-language version of an edit distance, for display to a technician
+    who has no reason to know what "edit distance" means."""
+    if dist == 0:
+        return "matches exactly"
+    return f"{dist} character{'s' if dist != 1 else ''} different from expected"
+
+
 def _evaluate_fixed(candidate: str, expected: str):
     """Sticker/nameplate matching: whitespace-blind, at most 1 character wrong
     (substitution, insertion, or deletion) — a precise bar regardless of the
@@ -499,28 +498,52 @@ def _evaluate_fixed(candidate: str, expected: str):
     elen = len(exp)
     dist = _edit_distance(cand, exp)
     if dist <= 1:
-        return True, f"edit distance={dist}"
+        return True, _describe_char_diff(dist)
     # Candidate may be wider than expected (OCR trailing chars) — check prefix match
     if len(cand) > elen:
         prefix_dist = _edit_distance(cand[:elen], exp)
         if prefix_dist <= 1:
-            return True, f"edit distance={prefix_dist} (prefix match)"
-    return False, f"edit distance={dist} (threshold 1)"
+            return True, _describe_char_diff(prefix_dist) + " (ignoring extra trailing characters)"
+    return False, _describe_char_diff(dist)
+
+
+def _describe_shape_mismatch(shape: str, candidate: str) -> str:
+    """Plain-language explanation of why a structural (Similar-type) check
+    failed — a length mismatch (most common: OCR missed trailing characters)
+    or a count of how many positions have the wrong character class, rather
+    than a bare boolean."""
+    bad = _shape_mismatch_count(shape, candidate)
+    if bad is None:
+        return f"expected {len(shape)} characters, only {len(candidate)} were read"
+    return f"{bad} of {len(shape)} character{'s' if len(shape) != 1 else ''} don't match the expected format"
 
 
 def _evaluate_similar(candidate: str, shape: str):
-    """Structural check only — no fuzzy fallback. The candidate must be the
-    exact same length as the shape, with each position the right character
-    class (digit where the example had a digit, alnum where it had a letter,
-    exact literal for anything else). A truncated or wrong-class read is a
-    real fail, not something to rescue with a similarity score."""
-    shape_ok = _shape_matches(shape, candidate)
+    """Structural check: the candidate must be the same length as the shape,
+    with each position the right character class (digit where the example
+    had a digit, alnum where it had a letter, exact literal for anything
+    else). Exactly one mismatched position is tolerated — same policy as
+    Fixed's edit-distance-1 allowance, since a single OCR misread (one digit
+    read as a similar-looking letter, etc.) shouldn't fail an otherwise
+    correct value. Two or more wrong positions, or a wrong length, is a real
+    fail — not something to rescue further.
+
+    Whitespace is stripped from the candidate first (shape is already
+    whitespace-free, see _derive_shape) — an OCR read that happens to insert
+    or drop a stray space (e.g. "16:29" vs "16: 29") shouldn't fail a
+    structurally-correct value."""
+    candidate = _strip_ws(candidate)
+    mismatches = _shape_mismatch_count(shape, candidate)
     # Extraction window is sometimes wider than the value — try trimming to shape length
-    if not shape_ok and shape and len(candidate) > len(shape):
-        trimmed = candidate[:len(shape)].strip()
-        if _shape_matches(shape, trimmed):
-            shape_ok = True
-    return shape_ok, f"shape_match={shape_ok}"
+    if (mismatches is None or mismatches > 1) and shape and len(candidate) > len(shape):
+        trimmed = candidate[:len(shape)]
+        trimmed_mismatches = _shape_mismatch_count(shape, trimmed)
+        if trimmed_mismatches is not None and (mismatches is None or trimmed_mismatches < mismatches):
+            candidate, mismatches = trimmed, trimmed_mismatches
+    if mismatches is not None and mismatches <= 1:
+        return True, ("matches the expected format" if mismatches == 0
+                      else "matches (1 character different, within tolerance)")
+    return False, _describe_shape_mismatch(shape, candidate)
 
 
 def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
@@ -535,7 +558,7 @@ def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
         # Text was found (candidate is non-empty by the time we get here) but
         # none of it is a number at all — a definite fail, not inconclusive:
         # OCR read something, it just isn't a valid reading for this rule.
-        return False, f"no number found in candidate '{candidate}'"
+        return False, f"'{candidate}' isn't a number"
 
     try:
         num = float(m.group())
@@ -553,12 +576,12 @@ def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
 
     if lo is not None and hi is not None:
         passed = lo <= num <= hi
-        return passed, f"value={num}, range=[{lo}, {hi}]"
+        return passed, f"reading {num} is {'within' if passed else 'outside'} the expected range"
     if lo is not None:
         passed = num >= lo
-        return passed, f"value={num} >= min={lo}"
+        return passed, f"reading {num} is {'above' if passed else 'below'} the expected minimum"
     passed = num <= hi
-    return passed, f"value={num} <= max={hi}"
+    return passed, f"reading {num} is {'below' if passed else 'above'} the expected maximum"
 
 
 def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str):
@@ -598,9 +621,10 @@ def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str):
         else:
             in_range = num <= hi
         if in_range:
-            return True, raw, f"value={num} within range (checked {len(candidates)} number(s) found in photo)"
+            return True, raw, f"reading {num} is within the expected range (checked {len(candidates)} number{'s' if len(candidates) != 1 else ''} found in this photo)"
 
-    return False, ", ".join(candidates), f"none of {len(candidates)} number(s) found fall in range=[{lo}, {hi}]"
+    plural = "s" if len(candidates) != 1 else ""
+    return False, ", ".join(candidates), f"none of the {len(candidates)} number{plural} found in this photo fall within the expected range"
 
 
 def _find_standalone(text: str, rule: dict):
@@ -649,7 +673,7 @@ def _find_standalone(text: str, rule: dict):
                     best_dist, best_span = dist, window
                     if best_dist == 0:
                         break
-        return best_span, f"closest match (edit distance={best_dist})"
+        return best_span, f"closest match found ({_describe_char_diff(best_dist)})"
 
     elif rtype == "similar":
         value = (rule.get("value") or "").strip()
@@ -658,18 +682,38 @@ def _find_standalone(text: str, rule: dict):
             return None, "no shape configured"
         if not text.strip():
             return None, "no text detected in this capture"
+        # Search whitespace-stripped (shape is already whitespace-free, see
+        # _derive_shape) — otherwise a stray inserted/dropped space (e.g. a
+        # clock reading "16: 29" instead of "16:29") makes the true value a
+        # different length than the shape and the search below can never
+        # find it as a contiguous raw-text window, even though it's really
+        # right there.
+        stripped_text = _strip_ws(text)
         wlen = len(shape)
-        if len(text) <= wlen:
-            return text.strip(), "no span matching shape found in this photo"
-        # Exact shape match only — no fuzzy locate fallback.
-        for start in range(len(text) - wlen + 1):
-            candidate = text[start: start + wlen]
+        if len(stripped_text) <= wlen:
+            return stripped_text.strip(), "no span matching shape found in this photo"
+        # Exact shape match first — most reliable signal available.
+        for start in range(len(stripped_text) - wlen + 1):
+            candidate = stripped_text[start: start + wlen]
             if _shape_matches(shape, candidate):
                 return candidate, "shape match"
-        # No exact shape match anywhere — still surface a candidate so it gets
-        # evaluated (and fails _evaluate_similar's strict check) rather than
-        # staying inconclusive, since OCR clearly detected text in this photo.
-        return text[:wlen], "no exact shape match found in this photo"
+        # No exact shape match anywhere. Rather than falling back to an
+        # arbitrary prefix of the whole photo's text (which tells the
+        # technician nothing — it could be a label the value doesn't even
+        # sit near), pick whichever same-length window most closely
+        # resembles the expected example textually. If the real value is
+        # present but partially misread (or missing a trailing character
+        # that breaks strict shape matching), this surfaces that near-miss
+        # instead of an unrelated snippet.
+        if value:
+            best_score, best_span = -1.0, stripped_text[:wlen]
+            for start in range(len(stripped_text) - wlen + 1):
+                window = stripped_text[start: start + wlen]
+                score = _sim(window, value)
+                if score > best_score:
+                    best_score, best_span = score, window
+            return best_span, "no exact shape match found in this photo"
+        return stripped_text[:wlen], "no exact shape match found in this photo"
 
     elif rtype == "range":
         if not text.strip():
@@ -879,6 +923,22 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
     return {"passed": passed, "found": candidate, "reason": reason}
 
 
+def _expected_display(rule: dict) -> str:
+    """Human-readable expected value/spec for a rule, shown alongside its result
+    so a failed/inconclusive check tells the technician what it was actually
+    checking against, not just what was found."""
+    if rule.get("type") == "range":
+        lo, hi, unit = rule.get("min", ""), rule.get("max", ""), (rule.get("unit") or "").strip()
+        if lo not in (None, "") and hi not in (None, ""):
+            bounds = f"{lo}–{hi}"
+        elif lo not in (None, ""):
+            bounds = f"≥{lo}"
+        else:
+            bounds = f"≤{hi}"
+        return f"{bounds} {unit}".strip()
+    return (rule.get("value") or "").strip()
+
+
 async def validate_rules(rules: list, image_base64: str) -> dict:
     """
     Runtime: run OCR on image, evaluate all rules.
@@ -912,6 +972,7 @@ async def validate_rules(rules: list, image_base64: str) -> dict:
             "rule_id":  rule.get("id"),
             "label":    rule.get("label"),
             "type":     rule.get("type"),
+            "expected": _expected_display(rule),
             **eval_result,
         })
         logger.info("[OCR runtime] rule '%s' → passed=%s, found=%r, reason=%s",
