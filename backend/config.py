@@ -32,6 +32,15 @@ AZURE_DOCUMENT_AI_KEY = os.environ.get('AZURE_DOCUMENT_AI_KEY', '')
 if not AZURE_DOCUMENT_AI_KEY:
     logging.warning("[OCR] AZURE_DOCUMENT_AI_KEY not set! OCR-config steps will fail until it is added to .env.")
 
+# Set to a local directory path to dump screen-detection crops/composite
+# images/OCR results per request for debugging — leave unset in production.
+# A relative path is resolved against the backend directory (ROOT_DIR), not
+# whatever the server process's cwd happens to be — otherwise, e.g. running
+# uvicorn from inside backend/ with OCR_DEBUG_DIR=backend/model/Debug would
+# silently double up into backend/backend/model/Debug.
+_ocr_debug_dir = os.environ.get('OCR_DEBUG_DIR', '').strip()
+OCR_DEBUG_DIR = str(ROOT_DIR / _ocr_debug_dir) if _ocr_debug_dir else ''
+
 # S3-compatible storage (DigitalOcean Spaces)
 S3_ENDPOINT = os.environ.get('S3_ENDPOINT', 'https://sgp1.digitaloceanspaces.com')
 S3_BUCKET = os.environ.get('S3_BUCKET', 'verify-pro')

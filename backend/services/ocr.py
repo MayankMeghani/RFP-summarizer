@@ -1,12 +1,15 @@
 import asyncio
 import base64
+import json
 import logging
 import time
+from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 
 import httpx
 
-from config import AZURE_DOCUMENT_AI_ENDPOINT, AZURE_DOCUMENT_AI_KEY
+from config import AZURE_DOCUMENT_AI_ENDPOINT, AZURE_DOCUMENT_AI_KEY, OCR_DEBUG_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +17,50 @@ _API_VERSION = "2024-11-30"
 _MODEL_ID = "prebuilt-read"
 _POLL_INTERVAL_SECONDS = 1.0
 _POLL_TIMEOUT_SECONDS = 60.0
+
+_YOLO_MODEL_PATH = Path(__file__).parent.parent / "model" / "best.pt"
+_SCREEN_CONF_THRESHOLD = 0.3
+_SCREEN_CROP_PADDING = 0.08  # extra margin around each detected box, as a fraction of its size
+
+_screen_detector = None
+
+
+def _get_screen_detector():
+    """Lazily load the YOLOv8 screen-detector model (trained to find display/
+    screen regions — there can be more than one in a single photo, e.g. a
+    multimeter and a separate panel display both in frame)."""
+    global _screen_detector
+    if _screen_detector is not None:
+        return _screen_detector
+    from ultralytics import YOLO
+    _screen_detector = YOLO(str(_YOLO_MODEL_PATH))
+    logger.info("[OCR] YOLO screen-detector model loaded")
+    return _screen_detector
+
+
+def _detect_screens(img_array) -> list[tuple[int, int, int, int]]:
+    """Run the screen detector and return padded (x0, y0, x1, y1) boxes in
+    original-image pixel coordinates, one per detected screen. Padding gives
+    OCR a little breathing room around the glass edge so characters right at
+    the boundary don't get clipped."""
+    model = _get_screen_detector()
+    h, w = img_array.shape[:2]
+    start = time.monotonic()
+    results = model.predict(img_array, conf=_SCREEN_CONF_THRESHOLD, verbose=False)
+    logger.info(f"[OCR] YOLO screen detection took {time.monotonic() - start:.3f}s")
+
+    boxes = []
+    for r in results:
+        for x0, y0, x1, y1 in r.boxes.xyxy.tolist():
+            bw, bh = x1 - x0, y1 - y0
+            pad_x, pad_y = bw * _SCREEN_CROP_PADDING, bh * _SCREEN_CROP_PADDING
+            boxes.append((
+                max(0, int(x0 - pad_x)),
+                max(0, int(y0 - pad_y)),
+                min(w, int(x1 + pad_x)),
+                min(h, int(y1 + pad_y)),
+            ))
+    return boxes
 
 
 def _sort_reading_order(results: list[dict]) -> list[dict]:
@@ -140,6 +187,7 @@ def _analyze_document(image_bytes: bytes) -> dict:
         f"{_MODEL_ID}:analyze?api-version={_API_VERSION}"
     )
 
+    start = time.monotonic()
     with httpx.Client(timeout=30.0) as client:
         resp = client.post(submit_url, headers=headers, content=image_bytes)
         resp.raise_for_status()
@@ -154,20 +202,20 @@ def _analyze_document(image_bytes: bytes) -> dict:
             body = poll_resp.json()
             status = body.get("status")
             if status == "succeeded":
+                logger.info(f"[OCR] Azure Document Intelligence took {time.monotonic() - start:.3f}s")
                 return body.get("analyzeResult") or {}
             if status == "failed":
+                logger.info(f"[OCR] Azure Document Intelligence failed after {time.monotonic() - start:.3f}s")
                 raise RuntimeError(f"Azure Document Intelligence analysis failed: {body.get('error')}")
             if time.monotonic() > deadline:
+                logger.info(f"[OCR] Azure Document Intelligence timed out after {time.monotonic() - start:.3f}s")
                 raise TimeoutError("Azure Document Intelligence analysis timed out")
             time.sleep(_POLL_INTERVAL_SECONDS)
 
 
-def _run_ocr(image_bytes: bytes) -> list[dict]:
-    """Run Azure AI Document Intelligence (prebuilt-read) on raw image bytes.
-    Returns list of {text, confidence, bbox} dicts, sorted into reading order
-    (see _sort_reading_order)."""
-    analyze_result = _analyze_document(image_bytes)
-
+def _lines_from_analyze_result(analyze_result: dict) -> list[dict]:
+    """Convert a raw Azure analyzeResult into the {text, confidence, bbox} shape
+    the rest of the OCR pipeline expects."""
     results = []
     for page in analyze_result.get("pages") or []:
         words = page.get("words") or []
@@ -180,8 +228,256 @@ def _run_ocr(image_bytes: bytes) -> list[dict]:
                 "confidence": round(float(_line_confidence(line, words)), 4),
                 "bbox": _polygon_to_bbox(polygon),
             })
+    return results
 
-    return _sort_reading_order(results)
+
+_CROP_STACK_GAP_PX = 80  # blank vertical gap between stacked crops in the composite image
+_MIN_CROP_DIM = 200      # crops whose shorter side is under this get upscaled before OCR
+
+
+def _upscale_if_small(crop_img):
+    """Azure (like most OCR) reads small text more reliably with more pixels
+    to work with. A crop that's already comfortably sized is returned
+    unchanged (scale=1.0); a small one (e.g. a tiny detected screen box) is
+    scaled up proportionally with LANCZOS resampling. Returns (image, scale) —
+    callers must divide returned bbox coordinates by scale before offsetting
+    back into original-image pixel space."""
+    from PIL import Image
+    w, h = crop_img.size
+    short_side = min(w, h)
+    if short_side >= _MIN_CROP_DIM:
+        return crop_img, 1.0
+    scale = _MIN_CROP_DIM / short_side
+    return crop_img.resize((round(w * scale), round(h * scale)), Image.LANCZOS), scale
+
+
+_COLORFULNESS_THRESHOLD = 45  # below this, treat crop as monochrome-ish -> safe to CLAHE-enhance
+
+
+def _colorfulness(img) -> float:
+    """Hasler-Süsstrunk colorfulness metric — low score means the crop is
+    close to monochrome (a typical grayscale/blue-tinted LCD); high score
+    means it has genuine color-coded content (e.g. red vs orange 7-segment
+    LED digits on a multi-color display). Used to decide whether CLAHE
+    contrast enhancement is safe to apply: converting a colorful display to
+    grayscale for CLAHE can wash out the color distinction between elements
+    and actively hurt OCR, while a monochrome display loses nothing
+    meaningful in that conversion — confirmed empirically on real captures
+    (a colorful controller display got worse under CLAHE, a dim monochrome
+    one went from unreadable to a clean, high-confidence read)."""
+    import numpy as np
+    arr = np.array(img.convert("RGB")).astype(float)
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+    rg = r - g
+    yb = 0.5 * (r + g) - b
+    std_rg, std_yb = rg.std(), yb.std()
+    mean_rg, mean_yb = abs(rg.mean()), abs(yb.mean())
+    return float(np.sqrt(std_rg ** 2 + std_yb ** 2) + 0.3 * np.sqrt(mean_rg ** 2 + mean_yb ** 2))
+
+
+def _enhance_for_ocr(img):
+    """CLAHE contrast boost + unsharp-mask sharpening — helps a low-contrast
+    monochrome display (dim/small LCD digits) read more reliably. Only ever
+    applied when _colorfulness() judges the crop monochrome-ish; see there
+    for why this can actively hurt genuinely colorful displays instead."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+    arr = np.array(img.convert("RGB"))
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+    enhanced = clahe.apply(gray)
+    blurred = cv2.GaussianBlur(enhanced, (0, 0), sigmaX=3)
+    sharpened = cv2.addWeighted(enhanced, 1.5, blurred, -0.5, 0)
+    return Image.fromarray(cv2.cvtColor(sharpened, cv2.COLOR_GRAY2RGB))
+
+
+_COLORFULNESS_CENTER_MARGIN = 0.2  # fraction trimmed off each side for the center-only sample
+
+
+def _center_crop(img, margin_frac: float):
+    """Trim `margin_frac` off each side. Used to sample a screen crop's
+    content without whatever device housing/bezel surrounds it in the box —
+    see _prepare_crop_for_ocr for why that matters."""
+    w, h = img.size
+    mx, my = int(w * margin_frac), int(h * margin_frac)
+    if w - 2 * mx <= 0 or h - 2 * my <= 0:
+        return img
+    return img.crop((mx, my, w - mx, h - my))
+
+
+def _prepare_crop_for_ocr(crop_img):
+    """Upscale a small crop, then conditionally CLAHE-enhance it if it reads
+    as monochrome-ish. Returns (prepared_image, scale, meta) — scale must
+    still be used to map returned bboxes back into original-image pixel
+    coordinates (enhancement itself doesn't change image dimensions, so it
+    doesn't affect the scale factor); meta is for debug artifacts.
+
+    The colorfulness score is the MIN of the full box and a generous center
+    sample (see _COLORFULNESS_CENTER_MARGIN), not just the full box. A
+    screen's detected box always includes some margin around the glass (the
+    YOLO detector's own box tightness plus _SCREEN_CROP_PADDING), and a
+    colorful device housing/bezel in that margin can make an otherwise
+    monochrome display score as "colorful" and wrongly skip enhancement —
+    confirmed on a real capture where a multimeter's yellow housing pushed
+    the full-box score to ~70 while its actual (monochrome) LCD digits
+    scored ~8 in isolation. Content is reliably centered in the box
+    regardless of bezel width, so a big center sample lands inside the glass
+    without needing to know exactly where its edge is. Taking the min (not
+    the center score alone) means a genuinely colorful display — where the
+    color-coded content itself densely fills the center, e.g. LED digits —
+    still correctly scores high and skips enhancement."""
+    upscaled, scale = _upscale_if_small(crop_img)
+    full_score = _colorfulness(upscaled)
+    center_score = _colorfulness(_center_crop(upscaled, _COLORFULNESS_CENTER_MARGIN))
+    score = min(full_score, center_score)
+    if score < _COLORFULNESS_THRESHOLD:
+        final = _enhance_for_ocr(upscaled)
+        enhanced = True
+    else:
+        final = upscaled
+        enhanced = False
+    return final, scale, {
+        "colorfulness": round(score, 2),
+        "colorfulness_full": round(full_score, 2),
+        "colorfulness_center": round(center_score, 2),
+        "enhanced": enhanced,
+    }
+
+
+def _save_debug_artifacts(original_img, boxes, crops_sent, crop_meta, composite, results, note: str):
+    """When OCR_DEBUG_DIR is set, dump the original image, the exact crop
+    images actually sent to Azure (post any upscaling/enhancement), the
+    composite (if one was built), and the final merged OCR result to a
+    per-request directory — lets you visually check detection/cropping/
+    enhancement/merging without trusting the pipeline blindly while testing."""
+    if not OCR_DEBUG_DIR:
+        return
+    try:
+        out_dir = Path(OCR_DEBUG_DIR) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        original_img.save(out_dir / "original.jpg", format="JPEG", quality=92)
+        for i, crop_img in enumerate(crops_sent):
+            crop_img.save(out_dir / f"crop_{i}.jpg", format="JPEG", quality=92)
+        if composite is not None:
+            composite.save(out_dir / "composite.jpg", format="JPEG", quality=92)
+
+        with open(out_dir / "result.json", "w") as f:
+            json.dump({"note": note, "boxes": boxes, "crop_meta": crop_meta, "lines": results}, f, indent=2)
+        logger.info(f"[OCR] Debug artifacts saved to {out_dir}")
+    except Exception as e:
+        logger.warning(f"[OCR] Failed to save debug artifacts: {e}")
+
+
+def _run_ocr(image_bytes: bytes) -> list[dict]:
+    """
+    Run Azure AI Document Intelligence (prebuilt-read) on raw image bytes.
+
+    First detects screen/display regions via the YOLOv8 model (a photo can
+    contain more than one — e.g. a multimeter and a separate panel display
+    both in frame). Cropping to just the detected screen(s) keeps background
+    text (other instruments, control panels elsewhere in frame) out of the
+    reading entirely, instead of relying on ocr_validation.py's matching
+    logic to disambiguate it after the fact.
+
+    Azure bills per call, so with 2+ screens detected, every crop is stacked
+    vertically (with a blank gap between them) into ONE composite image and
+    sent as a single call, rather than one call per screen. Each returned
+    line's bbox is mapped back — first out of its position in the composite,
+    then into original-image pixel coordinates — so downstream geometry (row
+    sorting, position-pair matching in ocr_validation.py) works on the merged
+    result exactly as it would on a single photo.
+
+    Falls back to the whole original image if no screen is detected (or the
+    detector itself fails), so a photo that doesn't match the trained screen
+    shape still gets read.
+
+    Returns list of {text, confidence, bbox} dicts, sorted into reading order
+    (see _sort_reading_order).
+    """
+    import numpy as np
+    from PIL import Image
+
+    img = Image.open(BytesIO(image_bytes)).convert("RGB")
+    img_array = np.array(img)
+
+    try:
+        boxes = _detect_screens(img_array)
+    except Exception as e:
+        logger.warning(f"[OCR] Screen detection failed, falling back to full image: {e}")
+        boxes = []
+
+    if not boxes:
+        final = _sort_reading_order(_lines_from_analyze_result(_analyze_document(image_bytes)))
+        for line in final:
+            line["screen_index"] = 0
+        _save_debug_artifacts(img, [], [], [], None, final, note="no screen detected — used full original image")
+        return final
+
+    if len(boxes) == 1:
+        x0, y0, x1, y1 = boxes[0]
+        crop_img, scale, meta = _prepare_crop_for_ocr(img.crop((x0, y0, x1, y1)))
+        crop_buf = BytesIO()
+        crop_img.save(crop_buf, format="JPEG", quality=92)
+        crop_lines = _lines_from_analyze_result(_analyze_document(crop_buf.getvalue()))
+        for line in crop_lines:
+            line["bbox"] = [[p[0] / scale + x0, p[1] / scale + y0] for p in line["bbox"]]
+        final = _sort_reading_order(crop_lines)
+        for line in final:
+            line["screen_index"] = 0
+        _save_debug_artifacts(img, boxes, [crop_img], [meta], None, final, note="single screen detected")
+        return final
+
+    # Multiple screens — stack every (individually upscaled/enhanced) crop
+    # into one composite image so a single Azure call covers all of them.
+    prepared = [_prepare_crop_for_ocr(img.crop(b)) for b in boxes]
+    composite = Image.new("RGB", (max(c.width for c, _, _ in prepared),
+                                   sum(c.height for c, _, _ in prepared) + _CROP_STACK_GAP_PX * (len(prepared) - 1)),
+                           "white")
+
+    placements = []  # (composite_y_start, composite_y_end, orig_x0, orig_y0, scale)
+    y_cursor = 0
+    for (crop, scale, _meta), (x0, y0, x1, y1) in zip(prepared, boxes):
+        composite.paste(crop, (0, y_cursor))
+        placements.append((y_cursor, y_cursor + crop.height, x0, y0, scale))
+        y_cursor += crop.height + _CROP_STACK_GAP_PX
+
+    composite_buf = BytesIO()
+    composite.save(composite_buf, format="JPEG", quality=92)
+    lines = _lines_from_analyze_result(_analyze_document(composite_buf.getvalue()))
+
+    # Group lines by which screen they belong to, rather than merging
+    # everything into one list and sorting by absolute position — two
+    # unrelated screens (e.g. a laptop's software UI and a small instrument
+    # panel) can easily land at overlapping heights in the original photo,
+    # and a single global sort would interleave their content line-by-line.
+    # Each screen's own reading order is still resolved independently below;
+    # this only stops DIFFERENT screens' content from mixing together.
+    screen_groups = [[] for _ in placements]
+    for line in lines:
+        ys = [p[1] for p in line["bbox"]]
+        line_y = sum(ys) / len(ys)
+        for i, (comp_y0, comp_y1, orig_x0, orig_y0, scale) in enumerate(placements):
+            if comp_y0 <= line_y < comp_y1:
+                line["bbox"] = [[p[0] / scale + orig_x0, (p[1] - comp_y0) / scale + orig_y0] for p in line["bbox"]]
+                screen_groups[i].append(line)
+                break
+            # A line landing inside the blank gap between crops shouldn't
+            # normally happen — dropped rather than mis-assigned to a crop.
+
+    # Concatenate screens top-to-bottom by their own original position, each
+    # screen's lines already in internal reading order.
+    screen_order = sorted(range(len(placements)), key=lambda i: placements[i][3])  # by orig_y0
+    final = []
+    for screen_index, i in enumerate(screen_order):
+        for line in _sort_reading_order(screen_groups[i]):
+            line["screen_index"] = screen_index
+            final.append(line)
+
+    _save_debug_artifacts(img, boxes, [c for c, _, _ in prepared], [m for _, _, m in prepared], composite, final,
+                           note=f"{len(boxes)} screens detected, composited")
+    return final
 
 
 def _extract_plain_text(ocr_results: list[dict]) -> str:

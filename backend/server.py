@@ -11,8 +11,13 @@ load_dotenv(ROOT_DIR / '.env')
 from db import verify_db_access, close_db
 from config import GEMINI_MODEL
 
-# Configure logging early so startup event can use logger
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+# Configure logging early so startup event can use logger.
+# force=True guarantees this actually takes effect even if uvicorn's own
+# startup already attached handlers to the root logger first (basicConfig is
+# a documented no-op otherwise) — without it, every logger.info() call in the
+# app's own modules can silently go nowhere while uvicorn's own access logs
+# (which have their own dedicated handler) keep showing up fine.
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', force=True)
 logger = logging.getLogger(__name__)
 
 # Startup diagnostic: verify critical env vars
