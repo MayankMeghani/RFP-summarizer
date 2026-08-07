@@ -92,7 +92,7 @@ export default function TesterDashboard() {
       toast.error("Please select a product");
       return;
     }
-    if (!newTest.serial_number?.trim()) {
+    if (requiresSerialNumber && !newTest.serial_number?.trim()) {
       toast.error("Serial number is required");
       return;
     }
@@ -145,6 +145,7 @@ export default function TesterDashboard() {
 
   const selectedProduct = products.find(p => p.id === newTest.product_id);
   const selectedProductType = productTypes.find(t => t.id === selectedProduct?.product_type_id);
+  const requiresSerialNumber = selectedProductType?.require_serial_number !== false;
   const fieldOptionConfig = selectedProduct?.field_option_config || {};
   // For select fields: use only the options configured for this product (if any); fall back to all options
   const testInputFields = (selectedProductType?.default_test_input_fields || []).map(f => {
@@ -373,6 +374,7 @@ export default function TesterDashboard() {
                 </div>
               )}
 
+              {requiresSerialNumber && (
               <div className="space-y-2">
                 <Label htmlFor="serial">Serial Number <span className="text-destructive text-xs">*</span></Label>
                 <Input
@@ -384,6 +386,7 @@ export default function TesterDashboard() {
                   data-testid="serial-number-input"
                 />
               </div>
+              )}
             </div>
             )}
 
@@ -496,7 +499,9 @@ export default function TesterDashboard() {
                             <span className="text-xs text-muted-foreground font-mono font-normal ml-1.5">({test.model_name})</span>
                           )}
                         </p>
-                        <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
+                        {test.serial_number && (
+                          <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number}</p>
+                        )}
                         <div className="flex flex-wrap gap-1">
                           {getTestTags(test).map(({ label, value }) => (
                             <span key={label} className="inline-flex items-center gap-1 text-xs bg-muted rounded px-1.5 py-0.5">
@@ -570,7 +575,9 @@ export default function TesterDashboard() {
                           <span className="text-xs text-muted-foreground font-mono font-normal ml-1.5">({test.model_name})</span>
                         )}
                       </p>
-                      <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number || "N/A"}</p>
+                      {test.serial_number && (
+                        <p className="text-xs text-muted-foreground font-mono mb-1">SN: {test.serial_number}</p>
+                      )}
                       <div className="flex flex-wrap gap-1">
                         {getTestTags(test).map(({ label, value }) => (
                           <span key={label} className="inline-flex items-center gap-1 text-xs bg-muted rounded px-1.5 py-0.5">

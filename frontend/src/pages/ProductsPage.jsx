@@ -470,7 +470,7 @@ export default function ProductsPage() {
               if (!selectedType?.report_template || sessionFieldRows.length === 0) return null;
               const customFields = selectedType?.default_test_input_fields || [];
               const builtinFields = [
-                { key: "serial_number", label: "Serial No. (session)" },
+                ...(selectedType?.require_serial_number !== false ? [{ key: "serial_number", label: "Serial No. (session)" }] : []),
                 { key: "tester_name", label: "Tester / Engineer Name" },
                 ...(selectedType?.default_power_options?.length ? [{ key: "power_supply", label: "Power Supply" }] : []),
               ];

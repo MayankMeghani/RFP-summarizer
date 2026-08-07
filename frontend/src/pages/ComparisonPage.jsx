@@ -314,7 +314,7 @@ export default function ComparisonPage() {
                       {comparison.tests.map((test, i) => (
                         <div key={test.serial_number || `test-${i}`} className="flex items-center justify-between p-2 rounded-lg bg-muted/30">
                           <div>
-                            <span className="font-mono text-sm">{test.serial_number}</span>
+                            <span className="font-mono text-sm">{test.serial_number || <span className="text-muted-foreground font-sans">N/A</span>}</span>
                             <span className="text-xs text-muted-foreground ml-2">by {test.tester_name}</span>
                           </div>
                           <div className="flex items-center gap-2">

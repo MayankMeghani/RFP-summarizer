@@ -167,6 +167,7 @@ export default function ProductTypesPage() {
     description: "",
     icon: "droplets",
     has_power_config: false,
+    require_serial_number: true,
     default_power_options: ["24V DC", "230V AC"],
     default_test_input_fields: [],
     default_phases: ["phase_1", "phase_2", "phase_3"],
@@ -208,6 +209,7 @@ export default function ProductTypesPage() {
         icon: type.icon,
         has_power_config: !!(type.default_power_options && type.default_power_options.length > 0),
         has_qc_report: !!type.report_template,
+        require_serial_number: type.require_serial_number !== false,
         default_power_options: type.default_power_options || ["24V DC", "230V AC"],
         default_test_input_fields: type.default_test_input_fields || [],
         default_phases: type.default_phases,
@@ -228,6 +230,7 @@ export default function ProductTypesPage() {
         icon: "droplets",
         has_power_config: false,
         has_qc_report: false,
+        require_serial_number: true,
         default_power_options: ["24V DC", "230V AC"],
         default_test_input_fields: [],
         default_phases: ["phase_1", "phase_2", "phase_3"],
@@ -272,6 +275,7 @@ export default function ProductTypesPage() {
     try {
       const { has_power_config, has_qc_report, ...payload } = formData;
       if (!has_power_config) payload.default_power_options = null;
+      // require_serial_number is already in payload as a boolean — no extra handling needed
       if (!has_qc_report) {
         payload.report_template = null;
         payload.report_header_config = null;
@@ -448,6 +452,20 @@ export default function ProductTypesPage() {
                 <Switch
                   checked={formData.has_power_config}
                   onCheckedChange={(checked) => setFormData({ ...formData, has_power_config: checked })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="space-y-0.5">
+                  <Label className="flex items-center gap-2">
+                    <Hash className="w-4 h-4 text-blue-500" />
+                    Serial Number Field
+                  </Label>
+                  <p className="text-xs text-muted-foreground">Require tester to enter a serial number when starting a test</p>
+                </div>
+                <Switch
+                  checked={formData.require_serial_number}
+                  onCheckedChange={(checked) => setFormData({ ...formData, require_serial_number: checked })}
                 />
               </div>
 

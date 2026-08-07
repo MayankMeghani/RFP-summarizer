@@ -142,6 +142,7 @@ class ProductTypeCreate(BaseModel):
     description: str
     icon: str = "droplets"  # Icon name for UI
     status: str = "draft"   # "draft" | "active"
+    require_serial_number: bool = True
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
@@ -156,6 +157,7 @@ class ProductTypeResponse(BaseModel):
     description: str
     icon: str
     status: str = "draft"
+    require_serial_number: bool = True
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[Dict[str, Any]]] = None
     default_phases: List[str]

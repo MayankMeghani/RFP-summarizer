@@ -147,7 +147,7 @@ export const StepTestingTab = ({
                             )}
                           </div>
                           <p className="text-xs text-muted-foreground mt-1">
-                            Test: {log.serial_number || log.test_id?.slice(0,8)} • {log.product_name} • by {log.tester_name}
+                            Test: {log.serial_number || "No S/N"} • {log.product_name} • by {log.tester_name}
                           </p>
                           {log.ai_analysis && (
                             <div className="mt-2 flex items-center gap-2 text-xs">

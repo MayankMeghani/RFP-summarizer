@@ -145,7 +145,7 @@ export const TokenUsageTab = ({ data, days, setDays }) => {
                       <div className="min-w-0">
                         <p className="truncate font-medium" title={t.product_name}>{t.product_name}</p>
                         <p className="text-xs text-muted-foreground truncate">
-                          {t.serial_number || t.test_id.slice(0, 8)} · {t.tester_name}
+                          {t.serial_number || "No S/N"} · {t.tester_name}
                         </p>
                       </div>
                     </div>

@@ -174,7 +174,7 @@ export default function TestReportsPage() {
     if (!sortConfig.key) return filteredTests;
     const getValue = (test) => (sortConfig.key === "model_number"
       ? modelNumberByProductId[test.product_id]
-      : test.serial_number || test.id.slice(0, 8)) || "";
+      : test.serial_number || "") || "";
     const sorted = [...filteredTests].sort((a, b) =>
       getValue(a).localeCompare(getValue(b), undefined, { sensitivity: "base" })
     );
@@ -421,7 +421,7 @@ export default function TestReportsPage() {
                         {modelNumberByProductId[test.product_id] || "—"}
                       </TableCell>
                       <TableCell className="font-mono font-medium">
-                        {test.serial_number || test.id.slice(0, 8)}
+                        {test.serial_number || <span className="text-muted-foreground font-normal">N/A</span>}
                       </TableCell>
                       <TableCell>
                         <div>
@@ -542,7 +542,7 @@ export default function TestReportsPage() {
         <AlertDialogHeader>
           <AlertDialogTitle>Delete Test?</AlertDialogTitle>
           <AlertDialogDescription>
-            This will permanently delete the in-progress test for serial <strong>{deleteConfirm?.serial_number}</strong>. This cannot be undone.
+            This will permanently delete the in-progress test{deleteConfirm?.serial_number ? <> for serial <strong>{deleteConfirm.serial_number}</strong></> : ""}. This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
