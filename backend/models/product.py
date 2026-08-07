@@ -138,7 +138,6 @@ class StepQCMapping(BaseModel):
 
 class ProductTypeCreate(BaseModel):
     name: str
-    code: str  # e.g., water_analyzer, gas_analyzer
     description: str
     icon: str = "droplets"  # Icon name for UI
     status: str = "draft"   # "draft" | "active"
@@ -153,7 +152,6 @@ class ProductTypeCreate(BaseModel):
 class ProductTypeResponse(BaseModel):
     id: str
     name: str
-    code: str
     description: str
     icon: str
     status: str = "draft"

@@ -852,7 +852,6 @@ async def seed_data(force: bool = False):
     water_type_doc = {
         "id": water_type_id,
         "name": "Water Analyzer",
-        "code": "water_analyzer",
         "description": "Water quality monitoring and analysis equipment",
         "icon": "droplets",
         "default_sensor_options": [1, 2, 3],
@@ -913,7 +912,6 @@ async def seed_data(force: bool = False):
     gas_type_doc = {
         "id": gas_type_id,
         "name": "Gas Analyzer",
-        "code": "gas_analyzer",
         "description": "Gas detection and analysis equipment",
         "icon": "flame",
         "default_sensor_options": [1, 2, 4],
@@ -929,7 +927,6 @@ async def seed_data(force: bool = False):
     pressure_type_doc = {
         "id": pressure_type_id,
         "name": "Pressure Analyzer",
-        "code": "pressure_analyzer",
         "description": "Pressure monitoring and calibration equipment",
         "icon": "gauge",
         "default_sensor_options": [1, 2],
@@ -1042,11 +1039,11 @@ async def seed_product_2(force: bool = False, user: dict = Depends(require_admin
     admin_user_id = admin["id"] if admin else ""
 
     # Reuse Water Analyzer product type (create a minimal one if /seed was never run)
-    water_type = await db.product_types.find_one({"code": "water_analyzer"}, {"_id": 0})
+    water_type = await db.product_types.find_one({"name": "Water Analyzer"}, {"_id": 0})
     if not water_type:
         water_type_id = str(uuid.uuid4())
         await db.product_types.insert_one({
-            "id": water_type_id, "name": "Water Analyzer", "code": "water_analyzer",
+            "id": water_type_id, "name": "Water Analyzer",
             "description": "Water quality monitoring and analysis equipment", "icon": "droplets",
             "default_sensor_options": [1, 2, 3], "default_power_options": ["24W DC", "230W AC"],
             "default_phases": ["phase_1", "phase_2", "phase_3"],

@@ -163,7 +163,7 @@ export default function ProductTypesPage() {
 
   const [formData, setFormData] = useState({
     name: "",
-    code: "",
+
     description: "",
     icon: "droplets",
     has_power_config: false,
@@ -204,7 +204,7 @@ export default function ProductTypesPage() {
       setEditingType(type);
       setFormData({
         name: type.name,
-        code: type.code,
+
         description: type.description,
         icon: type.icon,
         has_power_config: !!(type.default_power_options && type.default_power_options.length > 0),
@@ -225,7 +225,7 @@ export default function ProductTypesPage() {
       setEditingType(null);
       setFormData({
         name: "",
-        code: "",
+    
         description: "",
         icon: "droplets",
         has_power_config: false,
@@ -251,10 +251,7 @@ export default function ProductTypesPage() {
       toast.error("Name is required");
       return;
     }
-    if (!formData.code.trim()) {
-      toast.error("Code is required");
-      return;
-    }
+
 
     if (formData.report_template) {
       for (const section of formData.report_template.sections || []) {
@@ -324,8 +321,6 @@ export default function ProductTypesPage() {
     }
   };
 
-  const generateCode = (name) =>
-    name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
   const updateRow = (sIdx, rIdx, changes) => {
     const updated = [...formData.report_template.sections];
@@ -386,22 +381,9 @@ export default function ProductTypesPage() {
                       setFormData({
                         ...formData,
                         name: e.target.value,
-                        code: editingType ? formData.code : generateCode(e.target.value),
                       })
                     }
                     data-testid="type-name-input"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="code">Code</Label>
-                  <Input
-                    id="code"
-                    placeholder="e.g., water_analyzer"
-                    value={formData.code}
-                    onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                    className="font-mono"
-                    disabled={!!editingType}
-                    data-testid="type-code-input"
                   />
                 </div>
               </div>
@@ -1384,7 +1366,7 @@ export default function ProductTypesPage() {
           {productTypes.map((type) => {
             const IconComp = getIconComponent(type.icon);
             return (
-              <Card key={type.id} className="card-hover" data-testid={`type-card-${type.code}`}>
+              <Card key={type.id} className="card-hover" data-testid={`type-card-${type.id}`}>
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
@@ -1393,21 +1375,20 @@ export default function ProductTypesPage() {
                       </div>
                       <div>
                         <CardTitle className="text-base">{type.name}</CardTitle>
-                        <code className="text-xs text-muted-foreground">{type.code}</code>
                       </div>
                     </div>
                     <div className="flex gap-1">
                       <Button
                         variant="ghost" size="icon" className="h-8 w-8"
                         onClick={() => handleOpenDialog(type)}
-                        data-testid={`edit-type-${type.code}`}
+                        data-testid={`edit-type-${type.id}`}
                       >
                         <Pencil className="w-4 h-4" />
                       </Button>
                       <Button
                         variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive"
                         onClick={() => handleDelete(type.id)}
-                        data-testid={`delete-type-${type.code}`}
+                        data-testid={`delete-type-${type.id}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
