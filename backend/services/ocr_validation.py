@@ -546,8 +546,45 @@ def _evaluate_similar(candidate: str, shape: str):
     return False, _describe_shape_mismatch(shape, candidate)
 
 
+def _collapse_ocr_spaces(text: str) -> str:
+    """Remove spaces that OCR inserted inside a number.
+    "23.7 1" -> "23.71",  "0. 3" -> "0.3",  "1 2 3" -> "123"
+    Only collapses where both neighbours are digits (or digit + decimal separator),
+    so "23.7 NTU" is left untouched."""
+    import re as _re
+    prev = None
+    result = text
+    while result != prev:
+        prev = result
+        result = _re.sub(r"(\d[.,]?)\s+(\d)", r"\1\2", result)
+    return result
+
+
+def _apply_decimal_fix(text: str, decimal_after: int) -> str:
+    """
+    Correct OCR decimal errors on the first numeric token in `text`:
+    - Comma used as decimal separator ("3,5") is always corrected to dot ("3.5").
+    - When decimal_after > 0 and no decimal is present after comma correction,
+      insert "." after that many digits ("03" -> "0.3" with decimal_after=1).
+    - If the decimal is already present (correctly or via comma fix), do nothing.
+    Matches the full number including any existing decimal/comma so stray extra
+    digits after a space ("23.7 1") don't split the real number.
+    """
+    def fix_number(m):
+        val = m.group(0).replace(",", ".")
+        if "." in val:
+            return val
+        if decimal_after and len(val) > decimal_after:
+            return val[:decimal_after] + "." + val[decimal_after:]
+        return val
+    # Match full numbers with or without decimal/comma before splitting on whitespace
+    return re.sub(r"[-+]?\d+[.,]\d+|[-+]?\d+", fix_number, text, count=1)
+
+
 def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
-    # Strip unit from candidate (fuzzy)
+    """Returns (passed, found_value, reason). found_value is the number actually
+    evaluated — the first numeric token extracted from the candidate — not the
+    full candidate string (which may contain stray extra text, e.g. "23.7 1")."""
     num_text = candidate
     if unit:
         unit_pat = re.escape(unit.strip())
@@ -555,33 +592,31 @@ def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
 
     m = re.search(r"[-+]?\d+\.?\d*", num_text)
     if not m:
-        # Text was found (candidate is non-empty by the time we get here) but
-        # none of it is a number at all — a definite fail, not inconclusive:
-        # OCR read something, it just isn't a valid reading for this rule.
-        return False, f"'{candidate}' isn't a number"
+        return False, candidate, f"'{candidate}' isn't a number"
 
+    num_str = m.group()
     try:
-        num = float(m.group())
+        num = float(num_str)
     except ValueError:
-        return None, f"could not parse number from '{m.group()}'"
+        return None, candidate, f"could not parse number from '{num_str}'"
 
     try:
         lo = float(min_s) if min_s not in (None, "") else None
         hi = float(max_s) if max_s not in (None, "") else None
     except ValueError:
-        return None, "invalid min/max configuration"
+        return None, candidate, "invalid min/max configuration"
 
     if lo is None and hi is None:
-        return None, "no range bounds configured"
+        return None, candidate, "no range bounds configured"
 
     if lo is not None and hi is not None:
         passed = lo <= num <= hi
-        return passed, f"reading {num} is {'within' if passed else 'outside'} the expected range"
+        return passed, num_str, f"reading {num} is {'within' if passed else 'outside'} the expected range"
     if lo is not None:
         passed = num >= lo
-        return passed, f"reading {num} is {'above' if passed else 'below'} the expected minimum"
+        return passed, num_str, f"reading {num} is {'above' if passed else 'below'} the expected minimum"
     passed = num <= hi
-    return passed, f"reading {num} is {'below' if passed else 'above'} the expected maximum"
+    return passed, num_str, f"reading {num} is {'below' if passed else 'above'} the expected maximum"
 
 
 def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str):
@@ -889,25 +924,33 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
             return {"passed": None, "found": None, "reason": reason}
 
     # ── Evaluate by type ──
+    decimal_after = rule.get("decimal_after") or 0
+
     def _eval(cand):
+        """Returns (passed, found, reason). found is the value actually evaluated
+        — for range rules this is the extracted number, not the full candidate."""
         if rtype == "fixed":
             expected = (rule.get("value") or "").strip()
             if not expected:
-                return None, "no expected value configured"
-            return _evaluate_fixed(cand, expected)
+                return None, cand, "no expected value configured"
+            passed, reason = _evaluate_fixed(cand, expected)
+            return passed, cand, reason
         if rtype == "similar":
             value = (rule.get("value") or "").strip()
             shape = rule.get("shape") or _derive_shape(value)
             if not value and not shape:
-                return None, "no value/shape configured"
-            return _evaluate_similar(cand, shape)
+                return None, cand, "no value/shape configured"
+            passed, reason = _evaluate_similar(cand, shape)
+            return passed, cand, reason
         if rtype == "range":
-            return _evaluate_range(cand, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""))
-        return None, f"unknown type '{rtype}'"
+            collapsed = _collapse_ocr_spaces(cand)
+            adjusted = _apply_decimal_fix(collapsed, decimal_after) if decimal_after else collapsed.replace(",", ".")
+            return _evaluate_range(adjusted, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""))
+        return None, cand, f"unknown type '{rtype}'"
 
-    passed, reason = _eval(candidate)
+    passed, found, reason = _eval(candidate)
     if passed is None:
-        return {"passed": None, "found": candidate, "reason": reason}
+        return {"passed": None, "found": found, "reason": reason}
 
     # ── Full-text fallback for non-standard label layouts (anchor path only) ──
     # When the label is a 2-column layout (value column to the LEFT of label
@@ -916,11 +959,11 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
     if not passed and anchor_end_pos is not None:
         fb_cand, _ = _find_standalone(combined, rule)
         if fb_cand and fb_cand != candidate:
-            passed_fb, reason_fb = _eval(fb_cand)
+            passed_fb, fb_found, reason_fb = _eval(fb_cand)
             if passed_fb:
-                return {"passed": True, "found": fb_cand, "reason": reason_fb + " (layout fallback)"}
+                return {"passed": True, "found": fb_found, "reason": reason_fb + " (layout fallback)"}
 
-    return {"passed": passed, "found": candidate, "reason": reason}
+    return {"passed": passed, "found": found, "reason": reason}
 
 
 def _expected_display(rule: dict) -> str:
@@ -939,7 +982,7 @@ def _expected_display(rule: dict) -> str:
     return (rule.get("value") or "").strip()
 
 
-async def validate_rules(rules: list, image_base64: str) -> dict:
+async def validate_rules(rules: list, image_base64: str, screen_detection: bool = True) -> dict:
     """
     Runtime: run OCR on image, evaluate all rules.
     Returns:
@@ -952,7 +995,7 @@ async def validate_rules(rules: list, image_base64: str) -> dict:
     """
     from services.ocr import extract_text_from_base64
 
-    ocr = await extract_text_from_base64(image_base64)
+    ocr = await extract_text_from_base64(image_base64, skip_screen_detection=not screen_detection)
     if ocr.get("error"):
         return {
             "passed": None,

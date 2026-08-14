@@ -139,14 +139,14 @@ class StepQCMapping(BaseModel):
 class ProductTypeCreate(BaseModel):
     name: str
     description: str
-    icon: str = "droplets"  # Icon name for UI
-    status: str = "draft"   # "draft" | "active"
+    icon: str = "droplets"
+    status: str = "draft"
     require_serial_number: bool = True
     default_power_options: Optional[List[str]] = None
     default_test_input_fields: Optional[List[TestInputField]] = None
     default_phases: List[str] = ["phase_1", "phase_2", "phase_3"]
     report_template: Optional[Dict[str, Any]] = None
-    report_header_config: Optional[Dict[str, Any]] = None  # org branding for QC PDF header
+    report_header_config: Optional[Dict[str, Any]] = None
 
 
 class ProductTypeResponse(BaseModel):

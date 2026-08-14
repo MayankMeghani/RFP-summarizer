@@ -7,7 +7,7 @@ import { Label } from "../ui/label";
 import { Badge } from "../ui/badge";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Loader2, Plus, X, ScanText, ImageOff, Check, Pencil } from "lucide-react";
+import { Loader2, Plus, X, ScanText, ImageOff, Check, Pencil, Monitor, ScanSearch } from "lucide-react";
 
 const RULE_TYPES = [
   { value: "fixed",   label: "Fixed",   desc: "Exact match" },
@@ -18,11 +18,12 @@ const RULE_TYPES = [
 const EMPTY_FORM = {
   label: "",
   type: "fixed",
-  extracted_values: [],   // [{ text, confidence, bbox }, ...] — multi-select from chips
+  extracted_values: [],
   value: "",
   min: "",
   max: "",
   unit: "",
+  decimal_after: "",
 };
 
 const chipKey = (d) => `${d.text}__${d.confidence}`;
@@ -32,10 +33,6 @@ async function hashImage(base64) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Fixed: 2 chips are the whole compound value, joined ("TURBIDITY" + "INLET" -> "TURBIDITY INLET").
-// Similar: 2 chips are label + value (first chip is always the label by convention) — only the
-// value chip's text seeds the example/shape, not the label.
-// Range has no free-text "value" field (min/max/unit instead) — nothing to auto-populate.
 const computeAutoValue = (extractedValues, type) => {
   if (type === "range") return null;
   if (extractedValues.length === 2) {
@@ -55,78 +52,74 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
 
   const config = value || { enabled: false, rules: [] };
   const hasRef = Boolean(referenceImageBase64);
+  const screenDetection = config.screen_detection !== false;
   const update = (patch) => onChange({ ...config, ...patch });
 
-  const runDetection = useCallback(async (base64) => {
+  const runDetection = useCallback(async (base64, useScreenDetection) => {
     setDetecting(true);
     setDetectError(null);
     setDetected([]);
     try {
       const res = await axios.post(
         `${API}/ocr/extract`,
-        { image_base64: base64 },
+        { image_base64: base64, screen_detection: useScreenDetection },
         { headers: { Authorization: `Bearer ${token}` } }
       );
       const lines = res.data.lines || [];
       setDetected(lines);
       return lines;
     } catch {
-      setDetectError("OCR detection failed — make sure the backend OCR service is running.");
+      setDetectError("OCR scan failed — make sure the backend is running.");
       return null;
     } finally {
       setDetecting(false);
     }
   }, [token]);
 
-  // OCR detection is a paid cloud call — persist the result on the step
-  // (keyed to a hash of the reference image) so opening this form again
-  // reuses it instead of re-running OCR every time. Only a genuinely new
-  // reference image upload (different hash) triggers a fresh call.
+  // On open: restore cached chips if hash matches AND screen_detection mode matches.
+  // Never auto-trigger a fresh scan — user must click Scan.
   useEffect(() => {
     if (!config.enabled || !referenceImageBase64) return;
     if (referenceImageBase64 === prevRefImage.current) return;
+    prevRefImage.current = referenceImageBase64;
 
-    let cancelled = false;
     (async () => {
-      // crypto.subtle only exists in a secure context (HTTPS, or localhost)
-      // — hashing can throw if the app is reached over plain HTTP from a
-      // non-localhost address. Treat that as "no cache available" rather
-      // than letting it kill detection entirely: still run OCR fresh, just
-      // skip persisting a cache for this browsing context.
       let hash = null;
-      try {
-        hash = await hashImage(referenceImageBase64);
-      } catch (e) {
-        console.warn("[OCR] Cache hash failed (likely non-secure context) — skipping cache, detecting fresh.", e);
-      }
-      if (cancelled) return;
-      // Only mark this image as "handled" once we know this run wasn't
-      // cancelled (e.g. by React StrictMode's dev-mode mount→cleanup→remount
-      // cycle) — stamping it earlier, before the hash await resolves, left the
-      // ref set with nothing ever actually detected: the cancelled run's own
-      // continuation no-ops, and the guard above then skips the follow-up
-      // remount too, since the ref already "matches".
-      prevRefImage.current = referenceImageBase64;
-      if (hash && config.detected_chips_hash === hash && config.detected_chips?.length) {
+      try { hash = await hashImage(referenceImageBase64); } catch { /* non-secure context */ }
+      const modeMatches = config.detected_chips_screen === screenDetection;
+      if (hash && config.detected_chips_hash === hash && config.detected_chips?.length && modeMatches) {
         setDetected(config.detected_chips);
-        return;
-      }
-      const lines = await runDetection(referenceImageBase64);
-      if (!cancelled && lines && hash) {
-        update({ detected_chips: lines, detected_chips_hash: hash });
       }
     })();
-    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.enabled, referenceImageBase64, runDetection]);
+  }, [config.enabled, referenceImageBase64]);
+
+  // Clear cached chips when screen detection mode changes
+  useEffect(() => {
+    if (!config.enabled) return;
+    const modeMatches = config.detected_chips_screen === screenDetection;
+    if (!modeMatches && config.detected_chips?.length) {
+      setDetected([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenDetection]);
+
+  const handleScan = async () => {
+    if (!referenceImageBase64) return;
+    let hash = null;
+    try { hash = await hashImage(referenceImageBase64); } catch { /* non-secure context */ }
+    const lines = await runDetection(referenceImageBase64, screenDetection);
+    if (lines && hash) {
+      update({ detected_chips: lines, detected_chips_hash: hash, detected_chips_screen: screenDetection });
+    }
+  };
 
   const handleToggle = (enabled) => {
     update({ enabled });
-    if (enabled && referenceImageBase64) prevRefImage.current = null;
+    if (!enabled) { setDetected([]); prevRefImage.current = null; }
   };
 
-  const MAX_CHIPS = 2; // a rule is either one field, or two adjacent fields read
-                       // together as one compound value (e.g. "Time and date").
+  const MAX_CHIPS = 2;
 
   const isChipSelected = (d) => form.extracted_values.some((v) => chipKey(v) === chipKey(d));
 
@@ -137,10 +130,9 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       if (selectedKeys.has(key)) {
         selectedKeys.delete(key);
       } else {
-        if (selectedKeys.size >= MAX_CHIPS) return f; // cap reached — ignore further picks
+        if (selectedKeys.size >= MAX_CHIPS) return f;
         selectedKeys.add(key);
       }
-      // Preserve original detection order regardless of click sequence
       const newValues = detected
         .filter((det) => selectedKeys.has(chipKey(det)))
         .map(({ text, confidence, bbox }) => ({ text, confidence, bbox }));
@@ -167,6 +159,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       min:              rule.min   || "",
       max:              rule.max   || "",
       unit:             rule.unit  || "",
+      decimal_after:    rule.decimal_after != null ? String(rule.decimal_after) : "",
     });
   };
 
@@ -185,6 +178,9 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       min:              form.min,
       max:              form.max,
       unit:             form.unit,
+      ...(form.type === "range" && form.decimal_after !== ""
+        ? { decimal_after: parseInt(form.decimal_after, 10) }
+        : { decimal_after: null }),
     };
     if (editingId) {
       update({ rules: config.rules.map((r) => r.id === editingId ? { ...r, ...patch } : r) });
@@ -217,7 +213,6 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
         <Switch checked={config.enabled} disabled={!hasRef} onCheckedChange={handleToggle} />
       </div>
 
-      {/* No reference image */}
       {!hasRef && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
           <ImageOff className="w-3.5 h-3.5 shrink-0" />
@@ -228,23 +223,51 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       {config.enabled && hasRef && (
         <div className="space-y-4 pt-1">
 
-          {/* Detection status */}
-          <div className="flex items-center gap-2 min-h-[20px]">
-            {detecting ? (
-              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Running OCR on reference image…
-              </span>
-            ) : detectError ? (
+          {/* Screen detection toggle + scan button */}
+          <div className="flex items-center justify-between rounded-lg border px-3 py-2 bg-background gap-3">
+            <div className="flex items-center gap-2 flex-1">
+              <Monitor className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <div>
+                <p className="text-xs font-medium leading-none">Screen Detection</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {screenDetection
+                    ? "Auto-crops the instrument display region before reading"
+                    : "Reads the full image — use for stickers & nameplates"}
+                </p>
+              </div>
+            </div>
+            <Switch
+              checked={screenDetection}
+              onCheckedChange={(checked) => update({ screen_detection: checked })}
+            />
+          </div>
+
+          {/* Scan button + status */}
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5 shrink-0"
+              disabled={detecting}
+              onClick={handleScan}
+            >
+              {detecting
+                ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Scanning…</>
+                : <><ScanSearch className="w-3.5 h-3.5" /> Scan Reference Image</>
+              }
+            </Button>
+            {!detecting && detectError && (
               <span className="text-xs text-destructive">{detectError}</span>
-            ) : detected.length > 0 ? (
+            )}
+            {!detecting && !detectError && detected.length > 0 && (
               <span className="text-xs text-muted-foreground">
                 {detected.length} field{detected.length !== 1 ? "s" : ""} detected
               </span>
-            ) : null}
+            )}
           </div>
 
-          {/* ── Add / edit rule form — only interactive after OCR has run ── */}
+          {/* ── Add / edit rule form ── */}
           <div className={`border rounded-lg p-3 bg-background space-y-3 transition-opacity ${!detected.length ? "opacity-50 pointer-events-none" : ""} ${editingId ? "border-blue-400 ring-1 ring-blue-400" : ""}`}>
 
             {/* Row 1: field name + type */}
@@ -264,6 +287,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                   value: computeAutoValue(f.extracted_values, v) ?? "",
                   min: "",
                   max: "",
+                  decimal_after: "",
                 }))}
               >
                 <SelectTrigger className="h-8 text-xs w-28 shrink-0">
@@ -277,11 +301,11 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
               </Select>
             </div>
 
-            {/* Row 2: detected chips — multi-select, max 2 */}
+            {/* Row 2: detected chips */}
             {detected.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">
-                  Select 1 field, or 2 adjacent fields read together as one value (e.g. "Time and date"):
+                  Select 1 field, or 2 adjacent fields read together as one value:
                 </p>
                 <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-0.5">
                   {detected.map((d, i) => {
@@ -292,9 +316,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                         key={i}
                         variant={selected ? "default" : "outline"}
                         className={`font-mono text-xs transition-colors select-none gap-1 ${
-                          capReached
-                            ? "opacity-40 cursor-not-allowed"
-                            : "cursor-pointer"
+                          capReached ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
                         } ${
                           selected
                             ? "bg-blue-600 text-white hover:bg-blue-700 border-blue-600"
@@ -317,36 +339,54 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                     <span className="font-mono text-foreground">
                       {form.extracted_values.map((v) => v.text).join(", ")}
                     </span>
-                    {form.extracted_values.length === 2 && " — combined and matched together as one value"}
+                    {form.extracted_values.length === 2 && " — combined and matched as one value"}
                   </p>
                 )}
               </div>
             )}
 
-            {/* Row 3: expected value input based on type */}
+            {/* Row 3: expected value */}
             {form.type === "range" ? (
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  placeholder="Min"
-                  value={form.min}
-                  onChange={(e) => setForm({ ...form, min: e.target.value })}
-                  className="h-8 text-xs font-mono"
-                />
-                <span className="text-xs text-muted-foreground shrink-0">–</span>
-                <Input
-                  type="number"
-                  placeholder="Max"
-                  value={form.max}
-                  onChange={(e) => setForm({ ...form, max: e.target.value })}
-                  className="h-8 text-xs font-mono"
-                />
-                <Input
-                  placeholder="Unit (e.g. NTU)"
-                  value={form.unit}
-                  onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                  className="h-8 text-xs font-mono w-24 shrink-0"
-                />
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    placeholder="Min"
+                    value={form.min}
+                    onChange={(e) => setForm({ ...form, min: e.target.value })}
+                    className="h-8 text-xs font-mono"
+                  />
+                  <span className="text-xs text-muted-foreground shrink-0">–</span>
+                  <Input
+                    type="number"
+                    placeholder="Max"
+                    value={form.max}
+                    onChange={(e) => setForm({ ...form, max: e.target.value })}
+                    className="h-8 text-xs font-mono"
+                  />
+                  <Input
+                    placeholder="Unit (e.g. NTU)"
+                    value={form.unit}
+                    onChange={(e) => setForm({ ...form, unit: e.target.value })}
+                    className="h-8 text-xs font-mono w-24 shrink-0"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    min="0"
+                    max="9"
+                    placeholder="Decimal after digit #"
+                    value={form.decimal_after}
+                    onChange={(e) => setForm({ ...form, decimal_after: e.target.value })}
+                    className="h-8 text-xs font-mono w-44"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {form.decimal_after
+                      ? `Insert "." after digit ${form.decimal_after} if OCR drops it (e.g. "03" → "0.3")`
+                      : "Decimal correction — leave blank if not needed"}
+                  </p>
+                </div>
               </div>
             ) : (
               <Input
@@ -396,7 +436,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                   <Badge variant="secondary" className="text-xs shrink-0 capitalize">{rule.type}</Badge>
                   <span className="text-xs font-mono text-muted-foreground shrink-0">
                     {rule.type === "range"
-                      ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}`
+                      ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}${rule.decimal_after ? ` ·d${rule.decimal_after}` : ""}`
                       : rule.value}
                   </span>
                   <Button

@@ -370,7 +370,7 @@ def _save_debug_artifacts(original_img, boxes, crops_sent, crop_meta, composite,
         logger.warning(f"[OCR] Failed to save debug artifacts: {e}")
 
 
-def _run_ocr(image_bytes: bytes) -> list[dict]:
+def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[dict]:
     """
     Run Azure AI Document Intelligence (prebuilt-read) on raw image bytes.
 
@@ -380,6 +380,10 @@ def _run_ocr(image_bytes: bytes) -> list[dict]:
     text (other instruments, control panels elsewhere in frame) out of the
     reading entirely, instead of relying on ocr_validation.py's matching
     logic to disambiguate it after the fact.
+
+    Pass skip_screen_detection=True to bypass YOLO entirely and send the full
+    image to Azure — useful for sticker/nameplate steps where the text is not
+    on a screen and YOLO would crop the wrong region.
 
     Azure bills per call, so with 2+ screens detected, every crop is stacked
     vertically (with a blank gap between them) into ONE composite image and
@@ -402,11 +406,15 @@ def _run_ocr(image_bytes: bytes) -> list[dict]:
     img = Image.open(BytesIO(image_bytes)).convert("RGB")
     img_array = np.array(img)
 
-    try:
-        boxes = _detect_screens(img_array)
-    except Exception as e:
-        logger.warning(f"[OCR] Screen detection failed, falling back to full image: {e}")
+    if skip_screen_detection:
         boxes = []
+        logger.info("[OCR] Screen detection disabled for this step — using full image")
+    else:
+        try:
+            boxes = _detect_screens(img_array)
+        except Exception as e:
+            logger.warning(f"[OCR] Screen detection failed, falling back to full image: {e}")
+            boxes = []
 
     if not boxes:
         final = _sort_reading_order(_lines_from_analyze_result(_analyze_document(image_bytes)))
@@ -485,7 +493,7 @@ def _extract_plain_text(ocr_results: list[dict]) -> str:
     return " ".join(r["text"] for r in ocr_results if r["text"])
 
 
-async def extract_text_from_base64(image_base64: str) -> dict:
+async def extract_text_from_base64(image_base64: str, skip_screen_detection: bool = False) -> dict:
     """
     Run OCR (Azure AI Document Intelligence) on a base64-encoded image.
 
@@ -497,7 +505,7 @@ async def extract_text_from_base64(image_base64: str) -> dict:
     """
     try:
         image_bytes = base64.b64decode(image_base64)
-        results = await asyncio.to_thread(_run_ocr, image_bytes)
+        results = await asyncio.to_thread(_run_ocr, image_bytes, skip_screen_detection)
         return {
             "lines": results,
             "full_text": _extract_plain_text(results),
