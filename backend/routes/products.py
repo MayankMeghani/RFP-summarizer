@@ -20,9 +20,9 @@ router = APIRouter()
 
 @router.post("/product-types", response_model=ProductTypeResponse)
 async def create_product_type(product_type: ProductTypeCreate, user: dict = Depends(require_admin)):
-    existing = await db.product_types.find_one({"code": product_type.code})
+    existing = await db.product_types.find_one({"name": {"$regex": f"^{product_type.name.strip()}$", "$options": "i"}})
     if existing:
-        raise HTTPException(status_code=400, detail="Product type code already exists")
+        raise HTTPException(status_code=400, detail="Product type name already exists")
 
     type_doc = {
         "id": str(uuid.uuid4()),
@@ -246,7 +246,7 @@ async def create_product(product: ProductCreate, user: dict = Depends(require_ad
     product_doc = {
         "id": str(uuid.uuid4()),
         **product.model_dump(),
-        "product_type": product_type["code"],
+        "product_type": product_type["name"],
         "product_type_name": product_type["name"],
         "created_at": datetime.now(timezone.utc).isoformat(),
         "created_by": user["id"]
@@ -291,7 +291,7 @@ async def update_product(product_id: str, product: ProductCreate, user: dict = D
     product_type = await db.product_types.find_one({"id": product.product_type_id}, {"_id": 0})
     update_data = product.model_dump()
     if product_type:
-        update_data["product_type"] = product_type["code"]
+        update_data["product_type"] = product_type["name"]
         update_data["product_type_name"] = product_type["name"]
 
     await db.products.update_one({"id": product_id}, {"$set": update_data})

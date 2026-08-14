@@ -11,7 +11,7 @@ export const TestDetailDialog = ({ selectedTest, setSelectedTest, testDetail }) 
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="w-5 h-5" />
-            Test Detail: {testDetail?.serial_number || testDetail?.test_id?.slice(0,8)}
+            Test Detail: {testDetail?.serial_number || "No Serial Number"}
           </DialogTitle>
         </DialogHeader>
 

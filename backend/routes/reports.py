@@ -174,11 +174,11 @@ async def generate_comparison_report(request: ComparisonReportRequest, user: dic
     sorted_tests = sorted(comparison["tests"], key=lambda x: x["pass_rate"], reverse=True)
     if sorted_tests:
         comparison["summary"]["best_performing_test"] = {
-            "serial": sorted_tests[0]["serial_number"],
+            "serial": sorted_tests[0].get("serial_number") or "",
             "pass_rate": sorted_tests[0]["pass_rate"]
         }
         comparison["summary"]["worst_performing_test"] = {
-            "serial": sorted_tests[-1]["serial_number"],
+            "serial": sorted_tests[-1].get("serial_number") or "",
             "pass_rate": sorted_tests[-1]["pass_rate"]
         }
     
