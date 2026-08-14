@@ -392,6 +392,7 @@ def _ocr_validation_to_ai_analysis(ocr_val_result: dict) -> dict:
         "summary": summary,
         "ocr_results": ocr_results,
         "combined_text": ocr_val_result.get("combined_text"),
+        "screens_found": ocr_val_result.get("screens_found"),
     }
 
 

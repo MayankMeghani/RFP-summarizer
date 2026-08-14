@@ -562,22 +562,25 @@ def _collapse_ocr_spaces(text: str) -> str:
 
 def _apply_decimal_fix(text: str, decimal_after: int) -> str:
     """
-    Correct OCR decimal errors on the first numeric token in `text`:
-    - Comma used as decimal separator ("3,5") is always corrected to dot ("3.5").
-    - When decimal_after > 0 and no decimal is present after comma correction,
-      insert "." after that many digits ("03" -> "0.3" with decimal_after=1).
-    - If the decimal is already present (correctly or via comma fix), do nothing.
-    Matches the full number including any existing decimal/comma so stray extra
-    digits after a space ("23.7 1") don't split the real number.
+    Correct OCR decimal errors on the first numeric token in `text`.
+    `decimal_after` = number of decimal places expected (digits AFTER the decimal).
+    - Comma → dot always applied.
+    - If decimal already present, leave it alone.
+    - Otherwise insert "." so the last `decimal_after` digits become the decimal part:
+        "162" with decimal_after=1 → "16.2"
+        "42"  with decimal_after=1 → "4.2"
+        "03"  with decimal_after=1 → "0.3"
+      This is insertion from the RIGHT so values of any integer size work correctly
+      within the same range (e.g. 4–20 mA: both "42"→"4.2" and "162"→"16.2").
     """
     def fix_number(m):
         val = m.group(0).replace(",", ".")
         if "." in val:
             return val
         if decimal_after and len(val) > decimal_after:
-            return val[:decimal_after] + "." + val[decimal_after:]
+            pos = len(val) - decimal_after
+            return val[:pos] + "." + val[pos:]
         return val
-    # Match full numbers with or without decimal/comma before splitting on whitespace
     return re.sub(r"[-+]?\d+[.,]\d+|[-+]?\d+", fix_number, text, count=1)
 
 
@@ -619,16 +622,13 @@ def _evaluate_range(candidate: str, min_s: str, max_s: str, unit: str):
     return passed, num_str, f"reading {num} is {'below' if passed else 'above'} the expected maximum"
 
 
-def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str):
+def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str, decimal_after: int = 0):
     """
     Fully standalone Range rule (no anchor or suffix at all to key off) —
-    there's no reliable way to identify which single number in a busy photo
-    is "the" reading, so test every number found anywhere against the
-    configured bounds and pass if any one satisfies them. Unit is optional:
-    if configured, it's stripped from the text first; if not, the
-    digit-extraction regex already stops at the first non-digit character on
-    its own (e.g. "24V" -> "24"), so a directly-attached unit doesn't need
-    the field to be filled in to parse correctly.
+    test every number found anywhere against the configured bounds and pass if
+    any one satisfies them. When decimal_after > 0, each candidate without a
+    decimal is also tried with the decimal inserted from the right before
+    comparing (e.g. "162" with decimal_after=1 → "16.2").
     Returns (passed, found, reason).
     """
     try:
@@ -642,21 +642,30 @@ def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str):
     num_text = text
     if unit:
         num_text = re.sub(re.escape(unit.strip()), "", text, flags=re.IGNORECASE)
+    # Normalise comma-as-decimal-separator before splitting into numbers so
+    # "4,2" is treated as a single token "4.2" rather than two tokens "4" "2".
+    num_text = re.sub(r"(\d),(\d)", r"\1.\2", num_text)
 
     candidates = [m.group() for m in re.finditer(r"[-+]?\d+\.?\d*", num_text)]
     if not candidates:
         return False, text.strip(), "no number found anywhere in this photo"
 
-    for raw in candidates:
-        num = float(raw)
+    def _in_range(val):
         if lo is not None and hi is not None:
-            in_range = lo <= num <= hi
-        elif lo is not None:
-            in_range = num >= lo
-        else:
-            in_range = num <= hi
-        if in_range:
-            return True, raw, f"reading {num} is within the expected range (checked {len(candidates)} number{'s' if len(candidates) != 1 else ''} found in this photo)"
+            return lo <= val <= hi
+        if lo is not None:
+            return val >= lo
+        return val <= hi
+
+    for raw in candidates:
+        adjusted = _apply_decimal_fix(raw, decimal_after) if decimal_after else raw.replace(",", ".")
+        try:
+            num = float(adjusted)
+        except ValueError:
+            continue
+        if _in_range(num):
+            suffix = f" (decimal corrected from '{raw}')" if adjusted != raw else ""
+            return True, adjusted, f"reading {num} is within the expected range (checked {len(candidates)} number{'s' if len(candidates) != 1 else ''} found in this photo){suffix}"
 
     plural = "s" if len(candidates) != 1 else ""
     return False, ", ".join(candidates), f"none of the {len(candidates)} number{plural} found in this photo fall within the expected range"
@@ -903,7 +912,8 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
         candidate = _find_number_near_suffix(combined, suffix)
         if candidate is None:
             passed, found, reason = _evaluate_range_any(
-                combined, rule.get("min", ""), rule.get("max", ""), rule.get("unit", "")
+                combined, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""),
+                decimal_after=rule.get("decimal_after") or 0,
             )
             return {"passed": passed, "found": found, "reason": reason}
     elif rtype == "range":
@@ -914,7 +924,8 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
         # first number encountered (which risks a false fail if something
         # unrelated happens to appear earlier in reading order).
         passed, found, reason = _evaluate_range_any(
-            combined, rule.get("min", ""), rule.get("max", ""), rule.get("unit", "")
+            combined, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""),
+            decimal_after=rule.get("decimal_after") or 0,
         )
         return {"passed": passed, "found": found, "reason": reason}
     else:
@@ -1038,4 +1049,5 @@ async def validate_rules(rules: list, image_base64: str, screen_detection: bool 
         "results":            results,
         "inconclusive_count": len(inconclusive),
         "combined_text":      combined,
+        "screens_found":      ocr.get("screens_found"),
     }

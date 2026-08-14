@@ -207,9 +207,9 @@ export default function VerificationFlow() {
 
       if (activeStep < response.data.step_results.length - 1) {
         setActiveStep(activeStep + 1);
-        toast.success("Image submitted! AI analyzing in background — you can start the next step now.", { duration: 4000 });
+        toast.success("Image submitted — analyzing in background", { id: "step-submit", duration: 3000 });
       } else {
-        toast.info("Image submitted — AI analyzing last step...");
+        toast.info("Image submitted — analyzing last step…", { id: "step-submit", duration: 3000 });
       }
 
       let errorCount = 0;
@@ -224,14 +224,18 @@ export default function VerificationFlow() {
             stopAnalyzing(stepId);
             const updatedTest = pollRes.data.test;
             if (updatedTest) setTest(prev => mergeTestImages(updatedTest, prev));
-            const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
-            if (pollRes.data.status === "pass") toast.success(`${stepName}: Passed`, { duration: 3000 });
-            else if (pollRes.data.status === "fail") toast.error(`${stepName}: Failed — check results`, { duration: 5000 });
-            else if (pollRes.data.ai_analysis?.error_type) toast.error(`${stepName}: AI error — see details below`, { duration: 6000 });
-            else toast.info(`${stepName}: Warning — review needed`, { duration: 4000 });
-            if (updatedTest && updatedTest.status !== "in_progress") {
-              if (updatedTest.status === "passed") toast.success("Test passed!");
-              else toast.error("Test failed — review results");
+            const testDone = updatedTest && updatedTest.status !== "in_progress";
+            if (testDone) {
+              // Test is complete — show one final toast, suppress per-step noise.
+              if (updatedTest.status === "passed") toast.success("Test passed!", { id: "test-status" });
+              else toast.error("Test failed — review results", { id: "test-status", duration: 6000 });
+            } else {
+              // Test still in progress — show per-step result, replacing any previous one.
+              const stepName = updatedTest?.step_results?.find(s => s.step_id === stepId)?.step_name || "Step";
+              if (pollRes.data.status === "pass") toast.success(`${stepName}: Passed`, { id: "step-result", duration: 3000 });
+              else if (pollRes.data.status === "fail") toast.error(`${stepName}: Failed — check results`, { id: "step-result", duration: 5000 });
+              else if (pollRes.data.ai_analysis?.error_type) toast.error(`${stepName}: AI error — see details`, { id: "step-result", duration: 6000 });
+              else toast.warning(`${stepName}: Review needed`, { id: "step-result", duration: 4000 });
             }
           }
         } catch {
@@ -239,7 +243,7 @@ export default function VerificationFlow() {
           if (errorCount >= 5) {
             clearPoll(stepId);
             stopAnalyzing(stepId);
-            toast.error("Lost connection while waiting for AI analysis");
+            toast.error("Lost connection while waiting for AI analysis", { id: "step-result" });
           }
         }
       }, 2000));

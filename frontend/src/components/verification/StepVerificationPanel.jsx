@@ -56,11 +56,17 @@ const cleanSummary = (summary) => {
   return match ? match[1].trim() : summary;
 };
 
-const OcrResultsBreakdown = ({ results, combinedText }) => {
+const OcrResultsBreakdown = ({ results, combinedText, screensFound }) => {
   const [open, setOpen] = useState(false);
   const passed  = results.filter(r => r.passed === true).length;
   const failed  = results.filter(r => r.passed === false).length;
   const unclear = results.filter(r => r.passed === null).length;
+
+  const screenBadge = screensFound === null
+    ? null
+    : screensFound === 0
+      ? <span className="text-xs bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 px-1.5 py-0.5 rounded font-normal">No screen · full image</span>
+      : <span className="text-xs bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 px-1.5 py-0.5 rounded font-normal">{screensFound} screen{screensFound !== 1 ? "s" : ""}</span>;
 
   return (
     <div className="mt-3 pt-3 border-t border-current/10">
@@ -71,6 +77,7 @@ const OcrResultsBreakdown = ({ results, combinedText }) => {
       >
         <ScanText className="w-3.5 h-3.5 shrink-0" />
         OCR Scan — {passed} passed · {failed} failed{unclear > 0 ? ` · ${unclear} inconclusive` : ""}
+        {screenBadge}
         <ChevronDown className={`w-3.5 h-3.5 ml-auto transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -284,6 +291,7 @@ export const StepVerificationPanel = ({
                     <OcrResultsBreakdown
                       results={currentStepResult.ai_analysis.ocr_results}
                       combinedText={currentStepResult.ai_analysis.combined_text}
+                      screensFound={currentStepResult.ai_analysis.screens_found}
                     />
                   )}
 

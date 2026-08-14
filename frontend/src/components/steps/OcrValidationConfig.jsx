@@ -46,6 +46,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
   const [detecting, setDetecting]     = useState(false);
   const [detected, setDetected]       = useState([]);
   const [detectError, setDetectError] = useState(null);
+  const [screensFound, setScreensFound] = useState(null);
   const [form, setForm]               = useState(EMPTY_FORM);
   const [editingId, setEditingId]     = useState(null);
   const prevRefImage = useRef(null);
@@ -67,6 +68,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       );
       const lines = res.data.lines || [];
       setDetected(lines);
+      setScreensFound(res.data.screens_found ?? null);
       return lines;
     } catch {
       setDetectError("OCR scan failed — make sure the backend is running.");
@@ -261,9 +263,26 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
               <span className="text-xs text-destructive">{detectError}</span>
             )}
             {!detecting && !detectError && detected.length > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {detected.length} field{detected.length !== 1 ? "s" : ""} detected
-              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs text-muted-foreground">
+                  {detected.length} field{detected.length !== 1 ? "s" : ""} detected
+                </span>
+                {screensFound === null && (
+                  <span className="text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
+                    Screen detection off
+                  </span>
+                )}
+                {screensFound === 0 && (
+                  <span className="text-xs bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 px-1.5 py-0.5 rounded">
+                    No screen detected · full image used
+                  </span>
+                )}
+                {screensFound >= 1 && (
+                  <span className="text-xs bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 px-1.5 py-0.5 rounded">
+                    {screensFound} screen{screensFound !== 1 ? "s" : ""} detected
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
@@ -372,19 +391,20 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                   />
                 </div>
                 <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground shrink-0 w-24">Decimal places</span>
                   <Input
                     type="number"
                     min="0"
                     max="9"
-                    placeholder="Decimal after digit #"
+                    placeholder="e.g. 1"
                     value={form.decimal_after}
                     onChange={(e) => setForm({ ...form, decimal_after: e.target.value })}
                     className="h-8 text-xs font-mono w-44"
                   />
                   <p className="text-xs text-muted-foreground">
                     {form.decimal_after
-                      ? `Insert "." after digit ${form.decimal_after} if OCR drops it (e.g. "03" → "0.3")`
-                      : "Decimal correction — leave blank if not needed"}
+                      ? `${form.decimal_after} decimal place${form.decimal_after === "1" ? "" : "s"} — e.g. "162" → "16.2", "42" → "4.2"`
+                      : "Decimal places — leave blank if display shows decimal point"}
                   </p>
                 </div>
               </div>
@@ -436,7 +456,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                   <Badge variant="secondary" className="text-xs shrink-0 capitalize">{rule.type}</Badge>
                   <span className="text-xs font-mono text-muted-foreground shrink-0">
                     {rule.type === "range"
-                      ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}${rule.decimal_after ? ` ·d${rule.decimal_after}` : ""}`
+                      ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}${rule.decimal_after ? ` ·${rule.decimal_after}dp` : ""}`
                       : rule.value}
                   </span>
                   <Button

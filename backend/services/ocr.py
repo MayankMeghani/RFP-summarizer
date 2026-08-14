@@ -234,6 +234,68 @@ def _lines_from_analyze_result(analyze_result: dict) -> list[dict]:
 _CROP_STACK_GAP_PX = 80  # blank vertical gap between stacked crops in the composite image
 _MIN_CROP_DIM = 200      # crops whose shorter side is under this get upscaled before OCR
 
+_TILT_DETECTION_RANGE = 65   # ±degrees to sweep for tilt
+_TILT_DETECTION_STEP = 3     # degrees per step — coarser = faster, finer = more precise
+_TILT_CORRECTION_THRESHOLD = 8  # skip correction when detected tilt is within this many degrees
+
+
+def _detect_tilt_angle(crop_img) -> float:
+    """
+    Estimate dominant text tilt via a projection-profile sweep.
+    Rotates a binary version of the crop at each candidate angle and picks the
+    angle where horizontal row sums have maximum variance — that's when text
+    lines are most horizontal. Uses PIL + numpy only; no API call.
+    """
+    import numpy as np
+    gray = np.array(crop_img.convert("L"))
+    binary = (gray < np.mean(gray)).astype(np.float32)  # 1 = dark pixel
+    from PIL import Image as _PILImage
+    best_angle, best_var = 0, -1.0
+    for angle in range(-_TILT_DETECTION_RANGE, _TILT_DETECTION_RANGE + 1, _TILT_DETECTION_STEP):
+        rot = _PILImage.fromarray((binary * 255).astype(np.uint8)).rotate(angle, expand=False)
+        profile = np.array(rot).sum(axis=1)
+        v = float(np.var(profile))
+        if v > best_var:
+            best_var, best_angle = v, angle
+    return float(best_angle)
+
+
+def _unrotate_point(xr: float, yr: float, angle_deg: float,
+                    orig_w: int, orig_h: int, rot_w: int, rot_h: int):
+    """
+    Map (xr, yr) from a CCW-rotated image back to original-image coordinates.
+    PIL rotate(angle) is CCW; inverse is CW by the same angle.
+    Verified: rotate(90) → (0,0) at top-left goes to (rot_w, 0); inverse recovers (0,0).
+    """
+    import math
+    a = math.radians(angle_deg)
+    dx = xr - rot_w / 2
+    dy = yr - rot_h / 2
+    xo = dx * math.cos(a) + dy * math.sin(a) + orig_w / 2
+    yo = -dx * math.sin(a) + dy * math.cos(a) + orig_h / 2
+    return xo, yo
+
+
+def _straighten_crop(crop_img):
+    """
+    Detect and correct significant tilt before sending the crop to Azure.
+    Returns (straightened_image, angle, orig_w, orig_h) — angle=0 when no
+    correction was applied. The caller uses orig_w/h and the rotated image's
+    size to inverse-rotate Azure's bbox coordinates back to original-crop space.
+    """
+    orig_w, orig_h = crop_img.size
+    try:
+        angle = _detect_tilt_angle(crop_img)
+        if abs(angle) < _TILT_CORRECTION_THRESHOLD:
+            return crop_img, 0.0, orig_w, orig_h
+        from PIL import Image as _PILImage
+        straightened = crop_img.rotate(angle, expand=True, fillcolor=(255, 255, 255))
+        logger.info(f"[OCR] Pre-Azure tilt correction applied: {angle}°")
+        return straightened, angle, orig_w, orig_h
+    except Exception as e:
+        logger.warning(f"[OCR] Tilt detection failed, skipping correction: {e}")
+        return crop_img, 0.0, orig_w, orig_h
+
 
 def _upscale_if_small(crop_img):
     """Azure (like most OCR) reads small text more reliably with more pixels
@@ -417,38 +479,73 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
             boxes = []
 
     if not boxes:
-        final = _sort_reading_order(_lines_from_analyze_result(_analyze_document(image_bytes)))
-        for line in final:
+        if skip_screen_detection:
+            # User explicitly disabled screen detection (sticker/nameplate step) —
+            # send the full image as-is, no tilt correction needed.
+            final = _sort_reading_order(_lines_from_analyze_result(_analyze_document(image_bytes)))
+            for line in final:
+                line["screen_index"] = 0
+            _save_debug_artifacts(img, [], [], [], None, final, note="screen detection disabled — used full image")
+            return final, None  # None = detection was not run
+
+        # YOLO ran but found no screen — fall back to full image with tilt correction.
+        straight_img, tilt_angle, orig_w, orig_h = _straighten_crop(img)
+        if tilt_angle != 0:
+            buf = BytesIO()
+            straight_img.save(buf, format="JPEG", quality=92)
+            send_bytes = buf.getvalue()
+        else:
+            send_bytes = image_bytes
+        rot_w, rot_h = straight_img.size
+        lines = _lines_from_analyze_result(_analyze_document(send_bytes))
+        for line in lines:
+            if tilt_angle != 0:
+                line["bbox"] = [list(_unrotate_point(p[0], p[1], tilt_angle, orig_w, orig_h, rot_w, rot_h))
+                                for p in line["bbox"]]
             line["screen_index"] = 0
-        _save_debug_artifacts(img, [], [], [], None, final, note="no screen detected — used full original image")
-        return final
+        final = _sort_reading_order(lines)
+        crop_meta = [{"tilt_corrected_deg": tilt_angle, "enhanced": False}] if tilt_angle != 0 else []
+        _save_debug_artifacts(img, [], [straight_img] if tilt_angle != 0 else [], crop_meta, None, final,
+                              note="no screen detected — used full original image")
+        return final, 0  # 0 = YOLO ran but found nothing
 
     if len(boxes) == 1:
         x0, y0, x1, y1 = boxes[0]
-        crop_img, scale, meta = _prepare_crop_for_ocr(img.crop((x0, y0, x1, y1)))
+        raw_crop = img.crop((x0, y0, x1, y1))
+        straightened, tilt_angle, crop_orig_w, crop_orig_h = _straighten_crop(raw_crop)
+        crop_img, scale, meta = _prepare_crop_for_ocr(straightened)
+        if tilt_angle != 0:
+            meta["tilt_corrected_deg"] = tilt_angle
+        rot_w, rot_h = straightened.size
         crop_buf = BytesIO()
         crop_img.save(crop_buf, format="JPEG", quality=92)
         crop_lines = _lines_from_analyze_result(_analyze_document(crop_buf.getvalue()))
         for line in crop_lines:
-            line["bbox"] = [[p[0] / scale + x0, p[1] / scale + y0] for p in line["bbox"]]
+            pts = [[p[0] / scale, p[1] / scale] for p in line["bbox"]]
+            if tilt_angle != 0:
+                pts = [list(_unrotate_point(p[0], p[1], tilt_angle, crop_orig_w, crop_orig_h, rot_w, rot_h)) for p in pts]
+            line["bbox"] = [[p[0] + x0, p[1] + y0] for p in pts]
         final = _sort_reading_order(crop_lines)
         for line in final:
             line["screen_index"] = 0
         _save_debug_artifacts(img, boxes, [crop_img], [meta], None, final, note="single screen detected")
-        return final
+        return final, 1
 
     # Multiple screens — stack every (individually upscaled/enhanced) crop
     # into one composite image so a single Azure call covers all of them.
-    prepared = [_prepare_crop_for_ocr(img.crop(b)) for b in boxes]
+    # Tilt correction is applied per crop before prepare (local, no API cost).
+    straightened_crops = [_straighten_crop(img.crop(b)) for b in boxes]
+    prepared = [_prepare_crop_for_ocr(s) for s, _a, _ow, _oh in straightened_crops]
     composite = Image.new("RGB", (max(c.width for c, _, _ in prepared),
                                    sum(c.height for c, _, _ in prepared) + _CROP_STACK_GAP_PX * (len(prepared) - 1)),
                            "white")
 
-    placements = []  # (composite_y_start, composite_y_end, orig_x0, orig_y0, scale)
+    placements = []  # (comp_y0, comp_y1, orig_x0, orig_y0, scale, tilt_angle, crop_orig_w, crop_orig_h, rot_w, rot_h)
     y_cursor = 0
-    for (crop, scale, _meta), (x0, y0, x1, y1) in zip(prepared, boxes):
+    for (crop, scale, _meta), (x0, y0, x1, y1), (straightened, tilt_angle, crop_orig_w, crop_orig_h) in zip(prepared, boxes, straightened_crops):
         composite.paste(crop, (0, y_cursor))
-        placements.append((y_cursor, y_cursor + crop.height, x0, y0, scale))
+        rot_w, rot_h = straightened.size  # straightened dims (pre-upscale) needed for inverse rotation
+        placements.append((y_cursor, y_cursor + crop.height, x0, y0, scale, tilt_angle, crop_orig_w, crop_orig_h, rot_w, rot_h))
         y_cursor += crop.height + _CROP_STACK_GAP_PX
 
     composite_buf = BytesIO()
@@ -466,9 +563,12 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
     for line in lines:
         ys = [p[1] for p in line["bbox"]]
         line_y = sum(ys) / len(ys)
-        for i, (comp_y0, comp_y1, orig_x0, orig_y0, scale) in enumerate(placements):
+        for i, (comp_y0, comp_y1, orig_x0, orig_y0, scale, tilt_angle, crop_orig_w, crop_orig_h, rot_w, rot_h) in enumerate(placements):
             if comp_y0 <= line_y < comp_y1:
-                line["bbox"] = [[p[0] / scale + orig_x0, (p[1] - comp_y0) / scale + orig_y0] for p in line["bbox"]]
+                pts = [[p[0] / scale, (p[1] - comp_y0) / scale] for p in line["bbox"]]
+                if tilt_angle != 0:
+                    pts = [list(_unrotate_point(p[0], p[1], tilt_angle, crop_orig_w, crop_orig_h, rot_w, rot_h)) for p in pts]
+                line["bbox"] = [[p[0] + orig_x0, p[1] + orig_y0] for p in pts]
                 screen_groups[i].append(line)
                 break
             # A line landing inside the blank gap between crops shouldn't
@@ -485,7 +585,7 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
 
     _save_debug_artifacts(img, boxes, [c for c, _, _ in prepared], [m for _, _, m in prepared], composite, final,
                            note=f"{len(boxes)} screens detected, composited")
-    return final
+    return final, len(boxes)
 
 
 def _extract_plain_text(ocr_results: list[dict]) -> str:
@@ -501,28 +601,31 @@ async def extract_text_from_base64(image_base64: str, skip_screen_detection: boo
         {
             "lines": [{"text": ..., "confidence": ..., "bbox": ...}, ...],
             "full_text": "all text joined",
+            "screens_found": int | None,  # None=detection skipped, 0=none found, N=count
         }
     """
     try:
         image_bytes = base64.b64decode(image_base64)
-        results = await asyncio.to_thread(_run_ocr, image_bytes, skip_screen_detection)
+        results, screens_found = await asyncio.to_thread(_run_ocr, image_bytes, skip_screen_detection)
         return {
             "lines": results,
             "full_text": _extract_plain_text(results),
+            "screens_found": screens_found,
         }
     except Exception as e:
         logger.error(f"[OCR] Extraction failed: {e}")
-        return {"lines": [], "full_text": "", "error": str(e)}
+        return {"lines": [], "full_text": "", "screens_found": None, "error": str(e)}
 
 
 async def extract_text_from_bytes(image_bytes: bytes) -> dict:
     """Same as extract_text_from_base64 but accepts raw bytes."""
     try:
-        results = await asyncio.to_thread(_run_ocr, image_bytes)
+        results, screens_found = await asyncio.to_thread(_run_ocr, image_bytes)
         return {
             "lines": results,
             "full_text": _extract_plain_text(results),
+            "screens_found": screens_found,
         }
     except Exception as e:
         logger.error(f"[OCR] Extraction failed: {e}")
-        return {"lines": [], "full_text": "", "error": str(e)}
+        return {"lines": [], "full_text": "", "screens_found": None, "error": str(e)}
