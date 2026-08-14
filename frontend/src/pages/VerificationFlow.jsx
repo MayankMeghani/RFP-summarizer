@@ -137,6 +137,10 @@ export default function VerificationFlow() {
   const capturePhoto = useCallback(() => {
     if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current;
+    if (video.videoWidth > video.videoHeight) {
+      toast.warning("Camera is in landscape — rotate your phone to portrait before capturing", { duration: 5000 });
+      return;
+    }
     const compressedBase64 = compressFromCanvas(video, {
       maxWidth: compressionSettings.maxWidth,
       maxHeight: compressionSettings.maxHeight,
@@ -161,6 +165,18 @@ export default function VerificationFlow() {
     if (!file) return;
     if (!file.type.startsWith("image/")) { toast.error("Please upload an image file"); return; }
     try {
+      // Check orientation before compression so we can warn the user
+      const isLandscape = await new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img.naturalWidth > img.naturalHeight); };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(false); };
+        img.src = url;
+      });
+      if (isLandscape) {
+        toast.warning("Landscape image detected — please retake in portrait mode for best results", { id: "compress", duration: 5000 });
+        return;
+      }
       toast.loading("Compressing image...", { id: "compress" });
       const compressedBase64 = await compressImage(file, {
         maxWidth: compressionSettings.maxWidth,

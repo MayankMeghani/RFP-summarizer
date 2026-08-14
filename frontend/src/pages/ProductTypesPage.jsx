@@ -177,7 +177,7 @@ export default function ProductTypesPage() {
   });
   const [showReportTemplate, setShowReportTemplate] = useState(false);
   const [showBranding, setShowBranding] = useState(false);
-  const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [] });
+  const [newField, setNewField] = useState({ label: "", type: "text", required: true, placeholder: "", options: [], min: "", max: "" });
   const [newFieldOption, setNewFieldOption] = useState("");
   const [editingFieldIdx, setEditingFieldIdx] = useState(null);
   const [newPower, setNewPower] = useState("");
@@ -501,6 +501,9 @@ export default function ProductTypesPage() {
                           <p className="text-xs text-muted-foreground font-mono flex items-center gap-1.5 flex-wrap">
                             <span>{field.key} · {field.type}</span>
                             {field.type === "select" && field.options?.length ? <span>({field.options.length} options)</span> : null}
+                            {field.type === "number" && (field.min !== undefined || field.max !== undefined) ? (
+                              <span>· {field.min !== undefined ? field.min : "…"} – {field.max !== undefined ? field.max : "…"}</span>
+                            ) : null}
                             {field.required ? <span>· required</span> : null}
                           </p>
                         </div>
@@ -513,6 +516,8 @@ export default function ProductTypesPage() {
                               required: !!field.required,
                               placeholder: field.placeholder || "",
                               options: field.options || [],
+                              min: field.min !== undefined && field.min !== null ? String(field.min) : "",
+                              max: field.max !== undefined && field.max !== null ? String(field.max) : "",
                             });
                             setNewFieldOption("");
                             setEditingFieldIdx(idx);
@@ -571,6 +576,30 @@ export default function ProductTypesPage() {
                         onChange={(e) => setNewField({ ...newField, placeholder: e.target.value })}
                         className="h-8 text-sm"
                       />
+                    </div>
+                  )}
+                  {newField.type === "number" && (
+                    <div className="col-span-2 grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Min value (optional)</Label>
+                        <Input
+                          type="number"
+                          placeholder="e.g. 0"
+                          value={newField.min}
+                          onChange={(e) => setNewField({ ...newField, min: e.target.value })}
+                          className="h-8 text-sm font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Max value (optional)</Label>
+                        <Input
+                          type="number"
+                          placeholder="e.g. 1000"
+                          value={newField.max}
+                          onChange={(e) => setNewField({ ...newField, max: e.target.value })}
+                          className="h-8 text-sm font-mono"
+                        />
+                      </div>
                     </div>
                   )}
                   {newField.type === "select" && (
@@ -649,13 +678,27 @@ export default function ProductTypesPage() {
                           ? formData.default_test_input_fields.filter((_, i) => i !== editingFieldIdx)
                           : formData.default_test_input_fields;
 
+                        // Build clean field object — strip min/max for non-number types
+                        const buildField = (base, key) => {
+                          const f = { ...base, key };
+                          if (f.type === "number") {
+                            f.min = f.min !== "" && f.min !== undefined ? Number(f.min) : undefined;
+                            f.max = f.max !== "" && f.max !== undefined ? Number(f.max) : undefined;
+                            if (f.min === undefined) delete f.min;
+                            if (f.max === undefined) delete f.max;
+                          } else {
+                            delete f.min; delete f.max;
+                          }
+                          return f;
+                        };
+
                         if (editingFieldIdx !== null) {
                           // Key is preserved on edit — it's the stable identifier other data
                           // (field_option_config, qc_session_mappings, step conditions) references,
                           // and shouldn't change just because the label text was edited.
                           const key = formData.default_test_input_fields[editingFieldIdx].key;
                           const updatedFields = formData.default_test_input_fields.map((f, i) =>
-                            i === editingFieldIdx ? { ...newField, key } : f
+                            i === editingFieldIdx ? buildField(newField, key) : f
                           );
                           setFormData({ ...formData, default_test_input_fields: updatedFields });
                         } else {
@@ -666,10 +709,10 @@ export default function ProductTypesPage() {
                           }
                           setFormData({
                             ...formData,
-                            default_test_input_fields: [...formData.default_test_input_fields, { ...newField, key }],
+                            default_test_input_fields: [...formData.default_test_input_fields, buildField(newField, key)],
                           });
                         }
-                        setNewField({ label: "", type: "text", required: true, placeholder: "", options: [] });
+                        setNewField({ label: "", type: "text", required: true, placeholder: "", options: [], min: "", max: "" });
                         setNewFieldOption("");
                         setEditingFieldIdx(null);
                       }}

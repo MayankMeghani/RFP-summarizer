@@ -20,7 +20,7 @@ _POLL_TIMEOUT_SECONDS = 60.0
 
 _YOLO_MODEL_PATH = Path(__file__).parent.parent / "model" / "best.pt"
 _SCREEN_CONF_THRESHOLD = 0.3
-_SCREEN_CROP_PADDING = 0.08  # extra margin around each detected box, as a fraction of its size
+_SCREEN_CROP_PADDING = 0.12  # extra margin around each detected box, as a fraction of its size
 
 _screen_detector = None
 
@@ -237,26 +237,38 @@ _MIN_CROP_DIM = 200      # crops whose shorter side is under this get upscaled b
 _TILT_DETECTION_RANGE = 65   # ±degrees to sweep for tilt
 _TILT_DETECTION_STEP = 3     # degrees per step — coarser = faster, finer = more precise
 _TILT_CORRECTION_THRESHOLD = 8  # skip correction when detected tilt is within this many degrees
-
+_TILT_MIN_VARIANCE_RATIO = 3.0  # best angle must have this much more row-variance than 0° to avoid false positives
 
 def _detect_tilt_angle(crop_img) -> float:
     """
     Estimate dominant text tilt via a projection-profile sweep.
     Rotates a binary version of the crop at each candidate angle and picks the
     angle where horizontal row sums have maximum variance — that's when text
-    lines are most horizontal. Uses PIL + numpy only; no API call.
+    lines are most horizontal. Only returns a non-zero angle when the gain over
+    0° is substantial (ratio >= _TILT_MIN_VARIANCE_RATIO); otherwise returns 0
+    to avoid false-positive corrections on LCD crops with structural edges.
     """
     import numpy as np
     gray = np.array(crop_img.convert("L"))
     binary = (gray < np.mean(gray)).astype(np.float32)  # 1 = dark pixel
     from PIL import Image as _PILImage
-    best_angle, best_var = 0, -1.0
-    for angle in range(-_TILT_DETECTION_RANGE, _TILT_DETECTION_RANGE + 1, _TILT_DETECTION_STEP):
+
+    def _row_var(angle):
         rot = _PILImage.fromarray((binary * 255).astype(np.uint8)).rotate(angle, expand=False)
-        profile = np.array(rot).sum(axis=1)
-        v = float(np.var(profile))
+        return float(np.var(np.array(rot).sum(axis=1)))
+
+    var_at_zero = _row_var(0)
+    best_angle, best_var = 0, var_at_zero
+    for angle in range(-_TILT_DETECTION_RANGE, _TILT_DETECTION_RANGE + 1, _TILT_DETECTION_STEP):
+        if angle == 0:
+            continue
+        v = _row_var(angle)
         if v > best_var:
             best_var, best_angle = v, angle
+
+    # Require a meaningful variance improvement; small gains are structural noise not text tilt
+    if var_at_zero > 0 and (best_var / var_at_zero) < _TILT_MIN_VARIANCE_RATIO:
+        return 0.0
     return float(best_angle)
 
 
@@ -313,99 +325,30 @@ def _upscale_if_small(crop_img):
     return crop_img.resize((round(w * scale), round(h * scale)), Image.LANCZOS), scale
 
 
-_COLORFULNESS_THRESHOLD = 45  # below this, treat crop as monochrome-ish -> safe to CLAHE-enhance
+def _prepare_crop_for_ocr(crop_img):
+    """Upscale a small crop so Azure has enough pixels to read it reliably.
+    Returns (prepared_image, scale, meta)."""
+    upscaled, scale = _upscale_if_small(crop_img)
+    return upscaled, scale, {"enhanced": False}
 
 
-def _colorfulness(img) -> float:
-    """Hasler-Süsstrunk colorfulness metric — low score means the crop is
-    close to monochrome (a typical grayscale/blue-tinted LCD); high score
-    means it has genuine color-coded content (e.g. red vs orange 7-segment
-    LED digits on a multi-color display). Used to decide whether CLAHE
-    contrast enhancement is safe to apply: converting a colorful display to
-    grayscale for CLAHE can wash out the color distinction between elements
-    and actively hurt OCR, while a monochrome display loses nothing
-    meaningful in that conversion — confirmed empirically on real captures
-    (a colorful controller display got worse under CLAHE, a dim monochrome
-    one went from unreadable to a clean, high-confidence read)."""
-    import numpy as np
-    arr = np.array(img.convert("RGB")).astype(float)
-    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
-    rg = r - g
-    yb = 0.5 * (r + g) - b
-    std_rg, std_yb = rg.std(), yb.std()
-    mean_rg, mean_yb = abs(rg.mean()), abs(yb.mean())
-    return float(np.sqrt(std_rg ** 2 + std_yb ** 2) + 0.3 * np.sqrt(mean_rg ** 2 + mean_yb ** 2))
-
-
-def _enhance_for_ocr(img):
-    """CLAHE contrast boost + unsharp-mask sharpening — helps a low-contrast
-    monochrome display (dim/small LCD digits) read more reliably. Only ever
-    applied when _colorfulness() judges the crop monochrome-ish; see there
-    for why this can actively hurt genuinely colorful displays instead."""
+def _threshold_enhance(img):
+    """Adaptive-threshold fallback for dim LCD displays where Azure returns
+    nothing from the plain upscaled image. Blurs to suppress ghost segments,
+    then binarises locally so digit strokes become solid black on white.
+    Only called when the first Azure attempt yields no text."""
     import cv2
     import numpy as np
-    from PIL import Image
+    from PIL import Image as _PILImage
     arr = np.array(img.convert("RGB"))
     gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-    enhanced = clahe.apply(gray)
-    blurred = cv2.GaussianBlur(enhanced, (0, 0), sigmaX=3)
-    sharpened = cv2.addWeighted(enhanced, 1.5, blurred, -0.5, 0)
-    return Image.fromarray(cv2.cvtColor(sharpened, cv2.COLOR_GRAY2RGB))
-
-
-_COLORFULNESS_CENTER_MARGIN = 0.2  # fraction trimmed off each side for the center-only sample
-
-
-def _center_crop(img, margin_frac: float):
-    """Trim `margin_frac` off each side. Used to sample a screen crop's
-    content without whatever device housing/bezel surrounds it in the box —
-    see _prepare_crop_for_ocr for why that matters."""
-    w, h = img.size
-    mx, my = int(w * margin_frac), int(h * margin_frac)
-    if w - 2 * mx <= 0 or h - 2 * my <= 0:
-        return img
-    return img.crop((mx, my, w - mx, h - my))
-
-
-def _prepare_crop_for_ocr(crop_img):
-    """Upscale a small crop, then conditionally CLAHE-enhance it if it reads
-    as monochrome-ish. Returns (prepared_image, scale, meta) — scale must
-    still be used to map returned bboxes back into original-image pixel
-    coordinates (enhancement itself doesn't change image dimensions, so it
-    doesn't affect the scale factor); meta is for debug artifacts.
-
-    The colorfulness score is the MIN of the full box and a generous center
-    sample (see _COLORFULNESS_CENTER_MARGIN), not just the full box. A
-    screen's detected box always includes some margin around the glass (the
-    YOLO detector's own box tightness plus _SCREEN_CROP_PADDING), and a
-    colorful device housing/bezel in that margin can make an otherwise
-    monochrome display score as "colorful" and wrongly skip enhancement —
-    confirmed on a real capture where a multimeter's yellow housing pushed
-    the full-box score to ~70 while its actual (monochrome) LCD digits
-    scored ~8 in isolation. Content is reliably centered in the box
-    regardless of bezel width, so a big center sample lands inside the glass
-    without needing to know exactly where its edge is. Taking the min (not
-    the center score alone) means a genuinely colorful display — where the
-    color-coded content itself densely fills the center, e.g. LED digits —
-    still correctly scores high and skips enhancement."""
-    upscaled, scale = _upscale_if_small(crop_img)
-    full_score = _colorfulness(upscaled)
-    center_score = _colorfulness(_center_crop(upscaled, _COLORFULNESS_CENTER_MARGIN))
-    score = min(full_score, center_score)
-    if score < _COLORFULNESS_THRESHOLD:
-        final = _enhance_for_ocr(upscaled)
-        enhanced = True
-    else:
-        final = upscaled
-        enhanced = False
-    return final, scale, {
-        "colorfulness": round(score, 2),
-        "colorfulness_full": round(full_score, 2),
-        "colorfulness_center": round(center_score, 2),
-        "enhanced": enhanced,
-    }
-
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    thresh = cv2.adaptiveThreshold(
+        blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, 3
+    )
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
+    cleaned = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
+    return _PILImage.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_GRAY2RGB))
 
 def _save_debug_artifacts(original_img, boxes, crops_sent, crop_meta, composite, results, note: str):
     """When OCR_DEBUG_DIR is set, dump the original image, the exact crop
@@ -520,6 +463,18 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
         crop_buf = BytesIO()
         crop_img.save(crop_buf, format="JPEG", quality=92)
         crop_lines = _lines_from_analyze_result(_analyze_document(crop_buf.getvalue()))
+        if not crop_lines:
+            logger.info("[OCR] No text from upscaled crop — retrying with adaptive threshold")
+            thresh_img = _threshold_enhance(crop_img)
+            thresh_buf = BytesIO()
+            thresh_img.save(thresh_buf, format="JPEG", quality=92)
+            thresh_lines = _lines_from_analyze_result(_analyze_document(thresh_buf.getvalue()))
+            # Only accept the threshold result if at least one line contains a digit
+            if any(any(c.isdigit() for c in l["text"]) for l in thresh_lines):
+                crop_lines = thresh_lines
+                meta["enhanced"] = "threshold"
+            elif thresh_lines:
+                logger.info("[OCR] Threshold retry returned no digits — discarding")
         for line in crop_lines:
             pts = [[p[0] / scale, p[1] / scale] for p in line["bbox"]]
             if tilt_angle != 0:

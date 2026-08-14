@@ -27,6 +27,7 @@ import {
   Hash,
   Loader2,
   X,
+  Check,
   ClipboardList,
   Search
 } from "lucide-react";
@@ -67,6 +68,7 @@ export default function ProductsPage() {
     power_options: null,
     test_input_fields: [],
     field_option_config: {},
+    disabled_fields: [],
     tolerance_config: { ...defaultTolerance },
     qc_session_mappings: {},
   });
@@ -116,6 +118,12 @@ export default function ProductsPage() {
     return config;
   };
 
+  // Drop disabled_fields entries for keys that no longer exist on the live type.
+  const reconcileDisabledFields = (liveType, oldDisabled) => {
+    const liveKeys = new Set((liveType?.default_test_input_fields || []).map(f => f.key));
+    return (oldDisabled || []).filter(k => liveKeys.has(k));
+  };
+
   // Drop mappings pointing at a custom field key that no longer exists on the live type.
   const reconcileQcSessionMappings = (liveType, oldMappings) => {
     const liveKeys = new Set((liveType?.default_test_input_fields || []).map(f => f.key));
@@ -141,6 +149,7 @@ export default function ProductsPage() {
         power_options: product.power_options || null,
         test_input_fields: liveType?.default_test_input_fields || [],
         field_option_config: reconcileFieldOptionConfig(liveType, product.field_option_config),
+        disabled_fields: reconcileDisabledFields(liveType, product.disabled_fields),
         tolerance_config: product.tolerance_config || { ...defaultTolerance },
         qc_session_mappings: reconcileQcSessionMappings(liveType, product.qc_session_mappings),
       });
@@ -156,6 +165,7 @@ export default function ProductsPage() {
         power_options: defaultType?.default_power_options || null,
         test_input_fields: defaultType?.default_test_input_fields || [],
         field_option_config: buildDefaultFieldOptionConfig(defaultType),
+        disabled_fields: [],
         tolerance_config: { ...defaultTolerance },
         qc_session_mappings: {},
       });
@@ -424,6 +434,48 @@ export default function ProductsPage() {
                       </div>
                     );
                   })}
+                </div>
+              );
+            })()}
+
+            {/* Optional field visibility — allow disabling non-required fields for this product */}
+            {(() => {
+              const optionalFields = (selectedType?.default_test_input_fields || []).filter(f => !f.required);
+              if (optionalFields.length === 0) return null;
+              const disabledSet = new Set(formData.disabled_fields || []);
+              const toggle = (key) => {
+                const next = disabledSet.has(key)
+                  ? (formData.disabled_fields || []).filter(k => k !== key)
+                  : [...(formData.disabled_fields || []), key];
+                setFormData(prev => ({ ...prev, disabled_fields: next }));
+              };
+              return (
+                <div className="space-y-2 border-t pt-4">
+                  <Label className="text-sm font-semibold">
+                    Optional Fields
+                    <span className="text-xs text-muted-foreground font-normal ml-2">Toggle off to hide from test creation</span>
+                  </Label>
+                  <div className="flex flex-wrap gap-2">
+                    {optionalFields.map((f) => {
+                      const disabled = disabledSet.has(f.key);
+                      return (
+                        <button
+                          key={f.key}
+                          type="button"
+                          onClick={() => toggle(f.key)}
+                          className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                            disabled
+                              ? "bg-muted text-muted-foreground border-border line-through opacity-60"
+                              : "bg-background text-foreground border-border hover:border-primary"
+                          }`}
+                        >
+                          {disabled ? <X className="w-3 h-3 shrink-0" /> : <Check className="w-3 h-3 shrink-0 text-emerald-500" />}
+                          {f.label}
+                          <span className="text-muted-foreground capitalize">({f.type})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })()}

@@ -79,11 +79,13 @@ async def _prune_removed_field_references(type_id: str, removed_keys: set, curre
     for p in products:
         field_option_config = {k: v for k, v in (p.get("field_option_config") or {}).items() if k not in removed_keys}
         qc_session_mappings = {k: v for k, v in (p.get("qc_session_mappings") or {}).items() if v not in removed_keys}
+        disabled_fields = [k for k in (p.get("disabled_fields") or []) if k not in removed_keys]
         await db.products.update_one(
             {"id": p["id"]},
             {"$set": {
                 "field_option_config": field_option_config,
                 "qc_session_mappings": qc_session_mappings,
+                "disabled_fields": disabled_fields,
                 "test_input_fields": current_fields,
             }}
         )

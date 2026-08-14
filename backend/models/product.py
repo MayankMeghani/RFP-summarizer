@@ -175,6 +175,7 @@ class ProductCreate(BaseModel):
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
     field_option_config: Optional[Dict[str, List[str]]] = None  # field_key → allowed options for this product
+    disabled_fields: Optional[List[str]] = None  # field keys hidden for this product (non-required fields only)
     tolerance_config: Optional[Dict[str, Any]] = None
     qc_session_mappings: Optional[Dict[str, str]] = None  # row_id → session field key
 
@@ -192,6 +193,7 @@ class ProductResponse(BaseModel):
     power_options: Optional[List[str]] = None
     test_input_fields: Optional[List[Dict[str, Any]]] = None
     field_option_config: Optional[Dict[str, List[str]]] = None
+    disabled_fields: Optional[List[str]] = None
     tolerance_config: Optional[Dict[str, Any]] = None
     qc_session_mappings: Optional[Dict[str, str]] = None
     created_at: Optional[str] = None

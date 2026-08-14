@@ -23,7 +23,6 @@ const EMPTY_FORM = {
   min: "",
   max: "",
   unit: "",
-  decimal_after: "",
 };
 
 const chipKey = (d) => `${d.text}__${d.confidence}`;
@@ -88,8 +87,11 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
     (async () => {
       let hash = null;
       try { hash = await hashImage(referenceImageBase64); } catch { /* non-secure context */ }
-      const modeMatches = config.detected_chips_screen === screenDetection;
-      if (hash && config.detected_chips_hash === hash && config.detected_chips?.length && modeMatches) {
+      // hash is null in HTTP contexts (crypto.subtle unavailable) — skip hash check in that case
+      const hashOk = !hash || config.detected_chips_hash === hash;
+      // if detected_chips_screen is unset (old saved steps), treat as matching
+      const modeMatches = config.detected_chips_screen == null || config.detected_chips_screen === screenDetection;
+      if (hashOk && config.detected_chips?.length && modeMatches) {
         setDetected(config.detected_chips);
       }
     })();
@@ -161,7 +163,6 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       min:              rule.min   || "",
       max:              rule.max   || "",
       unit:             rule.unit  || "",
-      decimal_after:    rule.decimal_after != null ? String(rule.decimal_after) : "",
     });
   };
 
@@ -180,9 +181,6 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
       min:              form.min,
       max:              form.max,
       unit:             form.unit,
-      ...(form.type === "range" && form.decimal_after !== ""
-        ? { decimal_after: parseInt(form.decimal_after, 10) }
-        : { decimal_after: null }),
     };
     if (editingId) {
       update({ rules: config.rules.map((r) => r.id === editingId ? { ...r, ...patch } : r) });
@@ -215,14 +213,14 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
         <Switch checked={config.enabled} disabled={!hasRef} onCheckedChange={handleToggle} />
       </div>
 
-      {!hasRef && (
+      {!hasRef && !config.enabled && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
           <ImageOff className="w-3.5 h-3.5 shrink-0" />
           Upload a reference image above to enable OCR validation.
         </div>
       )}
 
-      {config.enabled && hasRef && (
+      {config.enabled && (
         <div className="space-y-4 pt-1">
 
           {/* Screen detection toggle + scan button */}
@@ -245,13 +243,19 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
           </div>
 
           {/* Scan button + status */}
+          {!hasRef && (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
+              <ImageOff className="w-3.5 h-3.5 shrink-0" />
+              Re-upload a reference image above to re-scan for chips.
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <Button
               type="button"
               variant="outline"
               size="sm"
               className="h-8 text-xs gap-1.5 shrink-0"
-              disabled={detecting}
+              disabled={detecting || !hasRef}
               onClick={handleScan}
             >
               {detecting
@@ -287,7 +291,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
           </div>
 
           {/* ── Add / edit rule form ── */}
-          <div className={`border rounded-lg p-3 bg-background space-y-3 transition-opacity ${!detected.length ? "opacity-50 pointer-events-none" : ""} ${editingId ? "border-blue-400 ring-1 ring-blue-400" : ""}`}>
+          <div className={`border rounded-lg p-3 bg-background space-y-3 transition-opacity ${!detected.length && !editingId ? "opacity-50 pointer-events-none" : ""} ${editingId ? "border-blue-400 ring-1 ring-blue-400" : ""}`}>
 
             {/* Row 1: field name + type */}
             <div className="flex gap-2">
@@ -306,8 +310,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                   value: computeAutoValue(f.extracted_values, v) ?? "",
                   min: "",
                   max: "",
-                  decimal_after: "",
-                }))}
+                            }))}
               >
                 <SelectTrigger className="h-8 text-xs w-28 shrink-0">
                   <SelectValue />
@@ -390,23 +393,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                     className="h-8 text-xs font-mono w-24 shrink-0"
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground shrink-0 w-24">Decimal places</span>
-                  <Input
-                    type="number"
-                    min="0"
-                    max="9"
-                    placeholder="e.g. 1"
-                    value={form.decimal_after}
-                    onChange={(e) => setForm({ ...form, decimal_after: e.target.value })}
-                    className="h-8 text-xs font-mono w-44"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {form.decimal_after
-                      ? `${form.decimal_after} decimal place${form.decimal_after === "1" ? "" : "s"} — e.g. "162" → "16.2", "42" → "4.2"`
-                      : "Decimal places — leave blank if display shows decimal point"}
-                  </p>
-                </div>
+                <p className="text-xs text-muted-foreground">Decimal point is placed automatically based on the configured range.</p>
               </div>
             ) : (
               <Input
@@ -456,7 +443,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                   <Badge variant="secondary" className="text-xs shrink-0 capitalize">{rule.type}</Badge>
                   <span className="text-xs font-mono text-muted-foreground shrink-0">
                     {rule.type === "range"
-                      ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}${rule.decimal_after ? ` ·${rule.decimal_after}dp` : ""}`
+                      ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}`
                       : rule.value}
                   </span>
                   <Button

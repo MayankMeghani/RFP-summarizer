@@ -100,11 +100,27 @@ export default function TesterDashboard() {
       toast.error("Please select power supply");
       return;
     }
-    const requiredFields = testInputFields.filter(f => f.required);
-    for (const field of requiredFields) {
-      if (!newTest.custom_values[field.key] && newTest.custom_values[field.key] !== 0) {
+    for (const field of testInputFields) {
+      const val = newTest.custom_values[field.key];
+      const isEmpty = val === "" || val === undefined || val === null;
+      if (field.required && isEmpty) {
         toast.error(`${field.label} is required`);
         return;
+      }
+      if (field.type === "number" && !isEmpty) {
+        const num = Number(val);
+        if (isNaN(num)) {
+          toast.error(`${field.label} must be a valid number`);
+          return;
+        }
+        if (field.min !== undefined && field.min !== "" && num < Number(field.min)) {
+          toast.error(`${field.label} must be at least ${field.min}`);
+          return;
+        }
+        if (field.max !== undefined && field.max !== "" && num > Number(field.max)) {
+          toast.error(`${field.label} must be at most ${field.max}`);
+          return;
+        }
       }
     }
     
@@ -148,12 +164,15 @@ export default function TesterDashboard() {
   const requiresSerialNumber = selectedProductType?.require_serial_number !== false;
   const fieldOptionConfig = selectedProduct?.field_option_config || {};
   // For select fields: use only the options configured for this product (if any); fall back to all options
-  const testInputFields = (selectedProductType?.default_test_input_fields || []).map(f => {
-    if (f.type === "select" && fieldOptionConfig[f.key]?.length > 0) {
-      return { ...f, options: fieldOptionConfig[f.key] };
-    }
-    return f;
-  });
+  const disabledFieldKeys = new Set(selectedProduct?.disabled_fields || []);
+  const testInputFields = (selectedProductType?.default_test_input_fields || [])
+    .filter(f => !disabledFieldKeys.has(f.key))
+    .map(f => {
+      if (f.type === "select" && fieldOptionConfig[f.key]?.length > 0) {
+        return { ...f, options: fieldOptionConfig[f.key] };
+      }
+      return f;
+    });
   const matchesSearch = (test) => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;

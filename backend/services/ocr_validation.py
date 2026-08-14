@@ -560,6 +560,58 @@ def _collapse_ocr_spaces(text: str) -> str:
     return result
 
 
+def _place_decimal_by_range(raw: str, lo, hi) -> str:
+    """Insert a decimal point at the position(s) implied by the range bounds.
+
+    The number of integer digits in each bound determines which positions to try:
+      [0.2, 0.9]  → both bounds have 1 integer digit → only try pos=1  ("023" → "0.23")
+      [4, 20]     → 1 and 2 integer digits            → try pos=1, pos=2
+      [235, 343]  → 3 integer digits each             → pos=3 (= no decimal, whole number)
+
+    Returns `raw` unchanged if nothing fits or both bounds are None.
+    """
+    if "." in raw or (lo is None and hi is None):
+        return raw
+
+    def _in(val):
+        if lo is not None and hi is not None:
+            return lo <= val <= hi
+        if lo is not None:
+            return val >= lo
+        return val <= hi
+
+    def _int_digit_count(val):
+        abs_val = abs(val)
+        return len(str(int(abs_val))) if abs_val >= 1 else 1
+
+    sign = ""
+    digits = raw
+    if digits and digits[0] in "+-":
+        sign, digits = digits[0], digits[1:]
+    if not digits:
+        return raw
+
+    # Leading-zero takes absolute priority: "03" → "0.3" always.
+    # A display showing "03" means 0.something — meters never show leading zeros on integers.
+    if len(digits) > 1 and digits[0] == "0":
+        return sign + digits[0] + "." + digits[1:]
+
+    lo_pos = _int_digit_count(lo) if lo is not None else None
+    hi_pos = _int_digit_count(hi) if hi is not None else None
+    min_pos = min(p for p in [lo_pos, hi_pos] if p is not None)
+    max_pos = max(p for p in [lo_pos, hi_pos] if p is not None)
+
+    for pos in range(min_pos, max_pos + 1):
+        # pos >= len(digits) means the value is a whole number (no decimal needed)
+        candidate = sign + digits if pos >= len(digits) else sign + digits[:pos] + "." + digits[pos:]
+        try:
+            if _in(float(candidate)):
+                return candidate
+        except ValueError:
+            continue
+    return raw
+
+
 def _apply_decimal_fix(text: str, decimal_after: int) -> str:
     """
     Correct OCR decimal errors on the first numeric token in `text`.
@@ -577,6 +629,14 @@ def _apply_decimal_fix(text: str, decimal_after: int) -> str:
         val = m.group(0).replace(",", ".")
         if "." in val:
             return val
+        # leading-zero heuristic: "023" → "0.23", "075" → "0.75"
+        # a bare 0 with more digits means the decimal was dropped right after the 0
+        sign = ""
+        digits = val
+        if digits and digits[0] in "+-":
+            sign, digits = digits[0], digits[1:]
+        if len(digits) > 1 and digits[0] == "0":
+            return sign + digits[0] + "." + digits[1:]
         if decimal_after and len(val) > decimal_after:
             pos = len(val) - decimal_after
             return val[:pos] + "." + val[pos:]
@@ -658,7 +718,14 @@ def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str, decimal_af
         return val <= hi
 
     for raw in candidates:
-        adjusted = _apply_decimal_fix(raw, decimal_after) if decimal_after else raw.replace(",", ".")
+        # range-guided decimal placement: try all positions, pick first in range;
+        # fall back to decimal_after (positional) only when no range is configured
+        if lo is not None or hi is not None:
+            adjusted = _place_decimal_by_range(raw, lo, hi)
+        elif decimal_after:
+            adjusted = _apply_decimal_fix(raw, decimal_after)
+        else:
+            adjusted = raw.replace(",", ".")
         try:
             num = float(adjusted)
         except ValueError:
@@ -955,7 +1022,17 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
             return passed, cand, reason
         if rtype == "range":
             collapsed = _collapse_ocr_spaces(cand)
-            adjusted = _apply_decimal_fix(collapsed, decimal_after) if decimal_after else collapsed.replace(",", ".")
+            try:
+                _lo = float(rule["min"]) if rule.get("min") not in (None, "") else None
+                _hi = float(rule["max"]) if rule.get("max") not in (None, "") else None
+            except (ValueError, KeyError):
+                _lo = _hi = None
+            if _lo is not None or _hi is not None:
+                adjusted = _place_decimal_by_range(collapsed, _lo, _hi)
+            elif decimal_after:
+                adjusted = _apply_decimal_fix(collapsed, decimal_after)
+            else:
+                adjusted = collapsed.replace(",", ".")
             return _evaluate_range(adjusted, rule.get("min", ""), rule.get("max", ""), rule.get("unit", ""))
         return None, cand, f"unknown type '{rtype}'"
 
