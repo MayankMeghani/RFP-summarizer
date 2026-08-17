@@ -474,7 +474,8 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
         ocr_start = _time.time()
         try:
             ocr_outcome, s3_outcome = await asyncio.gather(
-                ocr_validate_rules(ocr_config["rules"], image_base64, screen_detection=ocr_config.get("screen_detection", True)),
+                ocr_validate_rules(ocr_config["rules"], image_base64,
+                    screen_detection=ocr_config.get("screen_detection", True)),
                 asyncio.to_thread(upload_base64_to_s3, image_base64, s3_key),
                 return_exceptions=True,
             )

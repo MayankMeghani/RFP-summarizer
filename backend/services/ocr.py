@@ -49,17 +49,32 @@ def _detect_screens(img_array) -> list[tuple[int, int, int, int]]:
     results = model.predict(img_array, conf=_SCREEN_CONF_THRESHOLD, verbose=False)
     logger.info(f"[OCR] YOLO screen detection took {time.monotonic() - start:.3f}s")
 
-    boxes = []
+    raw = []
     for r in results:
-        for x0, y0, x1, y1 in r.boxes.xyxy.tolist():
+        for (x0, y0, x1, y1), conf in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist()):
             bw, bh = x1 - x0, y1 - y0
-            pad_x, pad_y = bw * _SCREEN_CROP_PADDING, bh * _SCREEN_CROP_PADDING
-            boxes.append((
-                max(0, int(x0 - pad_x)),
-                max(0, int(y0 - pad_y)),
-                min(w, int(x1 + pad_x)),
-                min(h, int(y1 + pad_y)),
-            ))
+            raw.append((conf, bw, bh, x0, y0, x1, y1))
+
+    if not raw:
+        return []
+
+    # Drop portrait/square boxes when at least one landscape box exists —
+    # real instrument displays are always wider than tall; safety-label areas
+    # and meter body regions that YOLO sometimes picks up tend to be square.
+    landscape = [(conf, bw, bh, x0, y0, x1, y1) for conf, bw, bh, x0, y0, x1, y1 in raw if bw > bh]
+    candidates = landscape if landscape else raw
+    logger.info(f"[OCR] YOLO boxes: {[(round(c,2), int(bw), int(bh)) for c,bw,bh,*_ in raw]} "
+                f"→ kept {len(candidates)} after landscape filter")
+
+    boxes = []
+    for conf, bw, bh, x0, y0, x1, y1 in candidates:
+        pad_x, pad_y = bw * _SCREEN_CROP_PADDING, bh * _SCREEN_CROP_PADDING
+        boxes.append((
+            max(0, int(x0 - pad_x)),
+            max(0, int(y0 - pad_y)),
+            min(w, int(x1 + pad_x)),
+            min(h, int(y1 + pad_y)),
+        ))
     return boxes
 
 
@@ -350,6 +365,21 @@ def _threshold_enhance(img):
     cleaned = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
     return _PILImage.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_GRAY2RGB))
 
+
+def _clahe_enhance(img):
+    """CLAHE contrast normalisation for displays with uneven lighting or shadow.
+    Equalises local contrast across dark and bright regions without harsh
+    binarisation — produces a greyscale image that Azure reads more reliably
+    than the raw dark crop."""
+    import cv2
+    import numpy as np
+    from PIL import Image as _PILImage
+    arr = np.array(img.convert("RGB"))
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    enhanced = clahe.apply(gray)
+    return _PILImage.fromarray(cv2.cvtColor(enhanced, cv2.COLOR_GRAY2RGB))
+
 def _save_debug_artifacts(original_img, boxes, crops_sent, crop_meta, composite, results, note: str):
     """When OCR_DEBUG_DIR is set, dump the original image, the exact crop
     images actually sent to Azure (post any upscaling/enhancement), the
@@ -375,7 +405,7 @@ def _save_debug_artifacts(original_img, boxes, crops_sent, crop_meta, composite,
         logger.warning(f"[OCR] Failed to save debug artifacts: {e}")
 
 
-def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[dict]:
+def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> tuple:
     """
     Run Azure AI Document Intelligence (prebuilt-read) on raw image bytes.
 
@@ -460,11 +490,22 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
         if tilt_angle != 0:
             meta["tilt_corrected_deg"] = tilt_angle
         rot_w, rot_h = straightened.size
+        import numpy as _np
+        _crop_brightness = float(_np.array(crop_img.convert("L")).mean())
+        _is_dark = _crop_brightness < 80
+        if _is_dark:
+            logger.info(f"[OCR] Dark crop detected (brightness={_crop_brightness:.1f}) — applying CLAHE before first read")
+            send_img = _clahe_enhance(crop_img)
+            meta["enhanced"] = "clahe"
+        else:
+            send_img = crop_img
         crop_buf = BytesIO()
-        crop_img.save(crop_buf, format="JPEG", quality=92)
+        send_img.save(crop_buf, format="JPEG", quality=92)
         crop_lines = _lines_from_analyze_result(_analyze_document(crop_buf.getvalue()))
-        if not crop_lines:
-            logger.info("[OCR] No text from upscaled crop — retrying with adaptive threshold")
+        has_digits = any(any(c.isdigit() for c in l["text"]) for l in crop_lines)
+        if not crop_lines or not has_digits:
+            logger.info("[OCR] %s — retrying with adaptive threshold",
+                        "No text from upscaled crop" if not crop_lines else "Text found but no digits")
             thresh_img = _threshold_enhance(crop_img)
             thresh_buf = BytesIO()
             thresh_img.save(thresh_buf, format="JPEG", quality=92)
@@ -473,8 +514,18 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
             if any(any(c.isdigit() for c in l["text"]) for l in thresh_lines):
                 crop_lines = thresh_lines
                 meta["enhanced"] = "threshold"
-            elif thresh_lines:
-                logger.info("[OCR] Threshold retry returned no digits — discarding")
+            else:
+                if thresh_lines:
+                    logger.info("[OCR] Threshold retry returned no digits — trying CLAHE")
+                clahe_img = _clahe_enhance(crop_img)
+                clahe_buf = BytesIO()
+                clahe_img.save(clahe_buf, format="JPEG", quality=92)
+                clahe_lines = _lines_from_analyze_result(_analyze_document(clahe_buf.getvalue()))
+                if any(any(c.isdigit() for c in l["text"]) for l in clahe_lines):
+                    crop_lines = clahe_lines
+                    meta["enhanced"] = "clahe"
+                else:
+                    logger.info("[OCR] CLAHE retry also returned no digits — keeping original result")
         for line in crop_lines:
             pts = [[p[0] / scale, p[1] / scale] for p in line["bbox"]]
             if tilt_angle != 0:
@@ -486,8 +537,8 @@ def _run_ocr(image_bytes: bytes, skip_screen_detection: bool = False) -> list[di
         _save_debug_artifacts(img, boxes, [crop_img], [meta], None, final, note="single screen detected")
         return final, 1
 
-    # Multiple screens — stack every (individually upscaled/enhanced) crop
-    # into one composite image so a single Azure call covers all of them.
+    # Stack every (individually upscaled/enhanced) crop into one composite image
+    # so a single Azure call covers all of them.
     # Tilt correction is applied per crop before prepare (local, no API cost).
     straightened_crops = [_straighten_crop(img.crop(b)) for b in boxes]
     prepared = [_prepare_crop_for_ocr(s) for s, _a, _ow, _oh in straightened_crops]

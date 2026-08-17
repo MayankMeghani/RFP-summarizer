@@ -709,6 +709,9 @@ def _evaluate_range_any(text: str, min_s: str, max_s: str, unit: str, decimal_af
     candidates = [m.group() for m in re.finditer(r"[-+]?\d+\.?\d*", num_text)]
     if not candidates:
         return False, text.strip(), "no number found anywhere in this photo"
+    # Prefer candidates that already contain a decimal point — a directly read
+    # decimal is more reliable than one inferred by range-based placement.
+    candidates.sort(key=lambda c: ("." not in c))
 
     def _in_range(val):
         if lo is not None and hi is not None:
