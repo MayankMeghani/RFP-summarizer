@@ -114,6 +114,7 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
     symbol_acc = {}   # -> worst symbol string
     text_acc = {}     # -> list of unique text values
     packing_acc = {}  # -> worst packing/touchup/inclusion string
+    remarks_acc = {}  # -> list of manual override comment strings
     step_hit_keys = set()  # keys touched by at least one executed step result
 
     # Build row state from template — static + session_field filled immediately
@@ -224,12 +225,13 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                 cell_key = (sec_key, row_id, col_index, grid_row_index)
                 step_hit_keys.add(cell_key)
                 if cell_type == "text":
-                    val = _extract_text_value(ai_analysis, ocr_text, qc_map.get("extraction_key") or "")
-                    if val:
-                        existing = text_acc.get(cell_key, [])
-                        if val not in existing:
-                            existing.append(val)
-                        text_acc[cell_key] = existing
+                    if status == "pass" and not bool(sr.get("manual_override")):
+                        val = _extract_text_value(ai_analysis, ocr_text, qc_map.get("extraction_key") or "")
+                        if val:
+                            existing = text_acc.get(cell_key, [])
+                            if val not in existing:
+                                existing.append(val)
+                            text_acc[cell_key] = existing
                 else:
                     symbol_acc[cell_key] = _worse_symbol(symbol_acc.get(cell_key), _status_to_symbol(status))
                 continue
@@ -240,13 +242,28 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
             key = (sec_key, row_id)
             step_hit_keys.add(key)
 
+            # Accumulate manual override comment into remarks
+            manual_override = sr.get("manual_override") or {}
+            override_comment = (manual_override.get("comments") or "").strip()
+            if override_comment:
+                existing_remarks = remarks_acc.get(key, [])
+                if override_comment not in existing_remarks:
+                    existing_remarks.append(override_comment)
+                remarks_acc[key] = existing_remarks
+
             if obs_type == "text":
-                val = _extract_text_value(ai_analysis, ocr_text, qc_map.get("extraction_key") or "")
-                if val:
-                    existing = text_acc.get(key, [])
-                    if val not in existing:
-                        existing.append(val)
-                    text_acc[key] = existing
+                # Only use detected text when the step genuinely passed OCR/AI
+                # validation without a manual override. A manual accept means the
+                # engineer overrode a failed/inconclusive result — the detected value
+                # is wrong and should not populate the QC form.
+                manually_overridden = bool(sr.get("manual_override"))
+                if status == "pass" and not manually_overridden:
+                    val = _extract_text_value(ai_analysis, ocr_text, qc_map.get("extraction_key") or "")
+                    if val:
+                        existing = text_acc.get(key, [])
+                        if val not in existing:
+                            existing.append(val)
+                        text_acc[key] = existing
 
             elif obs_type in ("packing", "touchup", "inclusion"):
                 if obs_type == "packing":
@@ -275,17 +292,20 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                     row["observation"] = row["_separator"].join(text_acc.get(key, []))
                     # Configured if text extracted OR step was executed (mapping hit at runtime)
                     configured = bool(row["observation"]) or key in step_hit_keys
-                    if not row["observation"] and row.get("required"):
+                    if not row["observation"] and key in step_hit_keys:
+                        # Step ran but passed no value (failed, skipped, or manually overridden)
+                        row["observation"] = "Not Found"
+                    elif not row["observation"] and row.get("required"):
                         row["observation"] = "Not Applicable"
                 elif obs_type in ("packing", "touchup", "inclusion"):
                     row["observation"] = packing_acc.get(key, "")
-                    configured = bool(row["observation"])
-                    if not configured and row.get("required"):
+                    configured = bool(row["observation"]) or key in step_hit_keys
+                    if not row["observation"] and row.get("required"):
                         row["observation"] = "Not Applicable"
                 else:
                     row["observation"] = symbol_acc.get(key) or ""
-                    configured = bool(row["observation"])
-                    if not configured and row.get("required"):
+                    configured = bool(row["observation"]) or key in step_hit_keys
+                    if not row["observation"] and row.get("required"):
                         row["observation"] = "/"
 
             if row["observationType"] == "grid":
@@ -305,6 +325,13 @@ def _build_qc_sections_new(template: dict, session: dict, step_results: list, st
                             obs_row[last_col_idx] = row["_separator"].join(text_acc.get(cell_key, []))
                         else:
                             obs_row[last_col_idx] = symbol_acc.get(cell_key) or ""
+
+            # Apply accumulated manual override remarks (only if not already filled)
+            if row["source"] == "step_result" and not row["remarks"]:
+                key = (sec_key, row["id"])
+                accumulated_remarks = remarks_acc.get(key, [])
+                if accumulated_remarks:
+                    row["remarks"] = "; ".join(accumulated_remarks)
 
             out = {
                 "id": row["id"],
@@ -514,6 +541,8 @@ def _get_observation_value(status, ai_analysis, ocr_text, observation_type, dete
         obs_symbol = "/"
 
     if observation_type == "text":
+        if status not in ("pass",):
+            return obs_symbol
         if ocr_text:
             return ocr_text
         candidates = []

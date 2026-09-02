@@ -456,6 +456,32 @@ def _find_anchor_pos(text: str, anchor: str):
     return _map_end(best_pos + alen), best_score  # return END of matched anchor, in real-text offsets
 
 
+def _find_all_anchor_ends(text: str, anchor: str) -> list:
+    """Return all real-text end positions for every exact (case-insensitive)
+    occurrence of `anchor` in `text` (whitespace-stripped comparison).
+    Used to try each occurrence when _find_anchor_pos returns -2 (ambiguous)."""
+    if not anchor:
+        return []
+    stripped_text, text_map = _strip_ws_with_map(text)
+    stripped_anchor = _strip_ws(anchor)
+    alen = len(stripped_anchor)
+    if not stripped_anchor or alen > len(stripped_text):
+        return []
+    lower_text = stripped_text.lower()
+    lower_anchor = stripped_anchor.lower()
+    ends = []
+    start = 0
+    while True:
+        idx = lower_text.find(lower_anchor, start)
+        if idx == -1:
+            break
+        stripped_end = idx + alen
+        real_end = text_map[stripped_end - 1] + 1 if stripped_end > 0 else 0
+        ends.append(real_end)
+        start = idx + 1
+    return ends
+
+
 def _extract_candidate(text: str, start: int, ref_len: int) -> str:
     """
     Extract the value following the anchor — built from whole words only,
@@ -806,11 +832,18 @@ def _find_standalone(text: str, rule: dict):
         wlen = len(shape)
         if len(stripped_text) <= wlen:
             return stripped_text.strip(), "no span matching shape found in this photo"
-        # Exact shape match first — most reliable signal available.
+        # Collect all windows that exactly match the shape, then rank by
+        # textual similarity to the reference value so the closest candidate
+        # wins — not whichever happens to appear first in reading order.
+        shape_matches = []
         for start in range(len(stripped_text) - wlen + 1):
-            candidate = stripped_text[start: start + wlen]
-            if _shape_matches(shape, candidate):
-                return candidate, "shape match"
+            window = stripped_text[start: start + wlen]
+            if _shape_matches(shape, window):
+                shape_matches.append(window)
+        if shape_matches:
+            if value and len(shape_matches) > 1:
+                shape_matches.sort(key=lambda w: _sim(w, value), reverse=True)
+            return shape_matches[0], "shape match"
         # No exact shape match anywhere. Rather than falling back to an
         # arbitrary prefix of the whole photo's text (which tells the
         # technician nothing — it could be a label the value doesn't even
@@ -942,6 +975,32 @@ def _evaluate_rule(rule: dict, combined: str, lines: list = None):
                 # guessing at some other number in a busy photo.
                 return {"passed": None, "found": None,
                         "reason": f"anchor '{anchor}' {anchor_reason}"}
+            # Ambiguous anchor (multiple occurrences, e.g. "SR NO" appears on
+            # both a flow-meter label and the actual serial number field): try
+            # the value following EACH occurrence and return the first one that
+            # passes evaluation. This avoids the standalone fallback picking up
+            # an unrelated number that happens to match the format.
+            if end_pos == -2:
+                ref = rule.get("value") or rule.get("shape") or ""
+                ref_len = len(ref) if ref else 20
+                all_ends = _find_all_anchor_ends(combined, anchor)
+                for try_end in all_ends:
+                    try_cand = _extract_candidate(combined, try_end, ref_len)
+                    if not try_cand:
+                        continue
+                    if rtype == "fixed":
+                        expected = (rule.get("value") or "").strip()
+                        p, r = _evaluate_fixed(try_cand, expected)
+                    elif rtype == "similar":
+                        value = (rule.get("value") or "").strip()
+                        shape = rule.get("shape") or _derive_shape(value)
+                        p, r = _evaluate_similar(try_cand, shape)
+                    else:
+                        p, r = False, "unsupported type for multi-anchor try"
+                    if p:
+                        return {"passed": True, "found": try_cand, "reason": r}
+                # None of the occurrences produced a passing candidate — fall through
+                # to standalone so at least something is reported.
             # The label is a locating aid, not something being verified itself
             # — if it can't be confidently placed (missing, or ambiguous with
             # several equally-good matches), don't give up yet. Fall back to
