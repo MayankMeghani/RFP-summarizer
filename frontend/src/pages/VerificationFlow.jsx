@@ -33,6 +33,7 @@ export default function VerificationFlow() {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
+  const cameraStreamRef = useRef(null);
   const pollIntervalsRef = useRef(new Map());   // stepId → intervalId
   const pollTimeoutsRef  = useRef(new Map());   // stepId → timeoutId
   const canvasRef = useRef(null);
@@ -109,16 +110,29 @@ export default function VerificationFlow() {
     };
   }, []);
 
+  // Attach stream once <video> element is rendered after setCameraActive(true)
+  useEffect(() => {
+    if (cameraActive && videoRef.current && cameraStreamRef.current) {
+      videoRef.current.srcObject = cameraStreamRef.current;
+    }
+  }, [cameraActive]);
+
   const startCamera = async () => {
     try {
       setCameraError(null);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const msg = window.location.protocol === "http:" && window.location.hostname !== "localhost"
+          ? "Camera requires HTTPS. Upload an image instead."
+          : "Camera not available in this browser.";
+        setCameraError(msg);
+        toast.error(msg);
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
       });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        setCameraActive(true);
-      }
+      cameraStreamRef.current = stream;
+      setCameraActive(true);
     } catch (error) {
       console.error("Camera error:", error);
       setCameraError("Could not access camera. Please check permissions.");
@@ -127,10 +141,11 @@ export default function VerificationFlow() {
   };
 
   const stopCamera = () => {
-    if (videoRef.current && videoRef.current.srcObject) {
-      videoRef.current.srcObject.getTracks().forEach(track => track.stop());
-      videoRef.current.srcObject = null;
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach(track => track.stop());
+      cameraStreamRef.current = null;
     }
+    if (videoRef.current) videoRef.current.srcObject = null;
     setCameraActive(false);
   };
 
@@ -138,8 +153,7 @@ export default function VerificationFlow() {
     if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current;
     if (video.videoWidth > video.videoHeight) {
-      toast.warning("Camera is in landscape — rotate your phone to portrait before capturing", { duration: 5000 });
-      return;
+      toast.warning("Landscape camera — portrait mode gives best results", { duration: 4000 });
     }
     const compressedBase64 = compressFromCanvas(video, {
       maxWidth: compressionSettings.maxWidth,
@@ -174,8 +188,7 @@ export default function VerificationFlow() {
         img.src = url;
       });
       if (isLandscape) {
-        toast.warning("Landscape image detected — please retake in portrait mode for best results", { id: "compress", duration: 5000 });
-        return;
+        toast.warning("Landscape image detected — portrait mode gives best results", { id: "compress", duration: 4000 });
       }
       toast.loading("Compressing image...", { id: "compress" });
       const compressedBase64 = await compressImage(file, {
@@ -199,6 +212,8 @@ export default function VerificationFlow() {
     } catch (error) {
       toast.error("Failed to process image", { id: "compress" });
       console.error("Image compression error:", error);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
