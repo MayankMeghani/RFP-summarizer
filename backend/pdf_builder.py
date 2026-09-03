@@ -14,7 +14,7 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import (
     Paragraph, Table, TableStyle, Spacer, PageBreak,
-    HRFlowable, Image as RLImage
+    HRFlowable, Image as RLImage, KeepTogether
 )
 
 logger = logging.getLogger(__name__)
@@ -209,6 +209,10 @@ def build_step_details(story, session, include_images, section_header_style, nor
     for sr in session["step_results"]:
         fg, bg = _status_colors(sr["status"])
 
+        # Collect all flowables for this step so KeepTogether prevents
+        # the image splitting onto a separate page from the step header.
+        step_elems = []
+
         hdr_data = [[
             Paragraph(f"<b>Step {sr['step_number']}: {sr['step_name']}</b>",
                       ParagraphStyle('StepTitle', fontSize=11, textColor=colors.HexColor('#0f172a'))),
@@ -228,30 +232,30 @@ def build_step_details(story, session, include_images, section_header_style, nor
             ('RIGHTPADDING', (0, 0), (-1, -1), 10),
             ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#e2e8f0')),
         ]))
-        story.append(hdr_tbl)
+        step_elems.append(hdr_tbl)
 
         if sr.get("verified_at"):
-            story.append(Paragraph(f"Verified: {format_datetime_ist(sr['verified_at'])}", small_style))
+            step_elems.append(Paragraph(f"Verified: {format_datetime_ist(sr['verified_at'])}", small_style))
 
         analysis = sr.get("ai_analysis")
         if analysis:
             if analysis.get("summary"):
-                story.append(Spacer(1, 5))
-                story.append(Paragraph(f"<i>Analysis: {analysis['summary']}</i>", normal_style))
+                step_elems.append(Spacer(1, 5))
+                step_elems.append(Paragraph(f"<i>Analysis: {analysis['summary']}</i>", normal_style))
             if analysis.get("confidence"):
-                story.append(Paragraph(f"Confidence: {analysis['confidence']}%", small_style))
+                step_elems.append(Paragraph(f"Confidence: {analysis['confidence']}%", small_style))
             issues = analysis.get("issues") or []
             if issues:
-                story.append(Paragraph(f"<font color='#ef4444'>Issues: {', '.join(issues[:3])}</font>", small_style))
+                step_elems.append(Paragraph(f"<font color='#ef4444'>Issues: {', '.join(issues[:3])}</font>", small_style))
 
         if sr.get("notes"):
-            story.append(Paragraph(f"Notes: {sr['notes']}", small_style))
+            step_elems.append(Paragraph(f"Notes: {sr['notes']}", small_style))
 
         if include_images and sr.get("captured_image_base64"):
             try:
                 img_data = base64.b64decode(sr["captured_image_base64"])
                 img = RLImage(BytesIO(img_data), width=3.5 * inch, height=2.5 * inch)
-                story.append(Spacer(1, 8))
+                step_elems.append(Spacer(1, 8))
                 img_tbl = Table([[img]], colWidths=[515])
                 img_tbl.setStyle(TableStyle([
                     ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
@@ -259,11 +263,12 @@ def build_step_details(story, session, include_images, section_header_style, nor
                     ('TOPPADDING', (0, 0), (-1, -1), 5),
                     ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
                 ]))
-                story.append(img_tbl)
+                step_elems.append(img_tbl)
             except Exception as e:
                 logger.error(f"Failed to add image for step {sr['step_number']}: {e}")
 
-        story.append(Spacer(1, 15))
+        step_elems.append(Spacer(1, 15))
+        story.append(KeepTogether(step_elems))
 
 
 def build_signature_section(story, session, qr_bytes, digital_signature, certificate_id,

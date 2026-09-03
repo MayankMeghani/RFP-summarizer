@@ -14,20 +14,21 @@ const KB_DIVISOR = 1024;
 // ─── EXIF orientation helpers ─────────────────────────────────────────────────
 
 /**
- * Parse the EXIF orientation tag from a JPEG ArrayBuffer.
- * Returns 1 (no rotation) if not found or on any parse error.
- * Values: 1=normal, 3=180°, 6=90°CW, 8=90°CCW (most common from phones)
+ * Parse EXIF from a JPEG ArrayBuffer.
+ * Returns { make: string, orientation: number }.
+ * make is e.g. "Apple" for iPhone, "" if not found.
+ * orientation: 1=normal, 3=180°, 6=90°CW, 8=90°CCW
  */
-function readExifOrientation(buffer) {
+function readExifMeta(buffer) {
+  const result = { make: '', orientation: 1 };
   try {
     const view = new DataView(buffer);
-    if (view.byteLength < 4 || view.getUint16(0, false) !== 0xFFD8) return 1;
+    if (view.byteLength < 4 || view.getUint16(0, false) !== 0xFFD8) return result;
     let offset = 2;
     while (offset + 4 < view.byteLength) {
       const marker = view.getUint16(offset, false);
       const segLen  = view.getUint16(offset + 2, false);
       if (marker === 0xFFE1) {
-        // APP1 — check for "Exif\0\0" header
         if (
           offset + 10 < view.byteLength &&
           view.getUint32(offset + 4, false) === 0x45786966 &&
@@ -37,11 +38,21 @@ function readExifOrientation(buffer) {
           const little   = view.getUint16(tiffBase, false) === 0x4949;
           const ifd0     = tiffBase + view.getUint32(tiffBase + 4, little);
           const entries  = view.getUint16(ifd0, little);
+          const decoder  = new TextDecoder('ascii');
           for (let i = 0; i < entries; i++) {
             const e = ifd0 + 2 + i * 12;
-            if (e + 10 > view.byteLength) break;
-            if (view.getUint16(e, little) === 0x0112) {
-              return view.getUint16(e + 8, little);
+            if (e + 12 > view.byteLength) break;
+            const tag = view.getUint16(e, little);
+            if (tag === 0x010F) {
+              // Make — ASCII string, count at e+4, value/offset at e+8
+              const count     = view.getUint32(e + 4, little);
+              const valOffset = view.getUint32(e + 8, little);
+              const start     = count <= 4 ? e + 8 : tiffBase + valOffset;
+              if (start + count <= view.byteLength) {
+                result.make = decoder.decode(new Uint8Array(buffer, start, count)).replace(/\0/g, '').trim();
+              }
+            } else if (tag === 0x0112) {
+              result.orientation = view.getUint16(e + 8, little);
             }
           }
         }
@@ -50,7 +61,7 @@ function readExifOrientation(buffer) {
       offset += 2 + segLen;
     }
   } catch { /* ignore — non-JPEG or truncated EXIF */ }
-  return 1;
+  return result;
 }
 
 /**
@@ -139,70 +150,56 @@ export const compressImage = (file, options = {}) => {
       return;
     }
 
-    // Read as ArrayBuffer so we can parse EXIF before drawing
+    // Read EXIF to detect iPhone (Make = "Apple") before loading the image.
+    // iPhone camera photos arrive 180° rotated; Android photos are already correct.
     file.arrayBuffer().then((buffer) => {
-      const orientation = readExifOrientation(buffer);
-      const blobUrl = URL.createObjectURL(file);
+      const { make } = readExifMeta(buffer);
+      const isIphone = make.toLowerCase().includes('apple');
+      const blobUrl  = URL.createObjectURL(file);
 
       const img = new Image();
       img.onerror = () => { URL.revokeObjectURL(blobUrl); reject(new Error('Failed to load image')); };
 
       img.onload = () => {
         URL.revokeObjectURL(blobUrl);
+        const { width, height } = scaleDimensions(img.naturalWidth, img.naturalHeight, maxWidth, maxHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width  = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
 
-        // For orientations 5-8 the image is rotated 90°, so natural w/h are swapped
-        const rotated90 = orientation >= 5 && orientation <= 8;
-        const correctedW = rotated90 ? img.naturalHeight : img.naturalWidth;
-        const correctedH = rotated90 ? img.naturalWidth  : img.naturalHeight;
-
-        // Scale to fit within maxWidth × maxHeight
-        const { width, height } = scaleDimensions(correctedW, correctedH, maxWidth, maxHeight);
-
-        // Draw on a canvas sized to corrected dimensions (pre-scale)
-        const raw = document.createElement('canvas');
-        raw.width  = correctedW;
-        raw.height = correctedH;
-        drawWithOrientation(raw, img, orientation);
-
-        // Scale down if needed
-        let scaled = raw;
-        if (width !== correctedW || height !== correctedH) {
-          scaled = document.createElement('canvas');
-          scaled.width  = width;
-          scaled.height = height;
-          const sCtx = scaled.getContext('2d');
-          sCtx.imageSmoothingEnabled = true;
-          sCtx.imageSmoothingQuality = 'high';
-          sCtx.drawImage(raw, 0, 0, width, height);
+        if (isIphone) {
+          // Rotate 180° to correct iPhone camera upload orientation
+          ctx.translate(width / 2, height / 2);
+          ctx.rotate(Math.PI);
+          ctx.drawImage(img, -width / 2, -height / 2, width, height);
+        } else {
+          ctx.drawImage(img, 0, 0, width, height);
         }
 
-        // Enforce portrait orientation
-        const final = enforcePortrait(scaled);
-
-        resolve(compressCanvas(final, quality, maxSizeKB));
+        resolve(compressCanvas(canvas, quality, maxSizeKB));
       };
 
       img.src = blobUrl;
     }).catch(() => {
-      // Fallback: no EXIF correction, plain FileReader path
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Failed to read file'));
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onerror = () => reject(new Error('Failed to load image'));
-        img.onload = () => {
-          const { width, height } = scaleDimensions(img.width, img.height, maxWidth, maxHeight);
-          const canvas = document.createElement('canvas');
-          canvas.width = width; canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(compressCanvas(enforcePortrait(canvas), quality, maxSizeKB));
-        };
-        img.src = e.target.result;
+      // Fallback when arrayBuffer() is unavailable — draw as-is
+      const blobUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onerror = () => { URL.revokeObjectURL(blobUrl); reject(new Error('Failed to load image')); };
+      img.onload = () => {
+        URL.revokeObjectURL(blobUrl);
+        const { width, height } = scaleDimensions(img.naturalWidth, img.naturalHeight, maxWidth, maxHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(compressCanvas(canvas, quality, maxSizeKB));
       };
-      reader.readAsDataURL(file);
+      img.src = blobUrl;
     });
   });
 };
