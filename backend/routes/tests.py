@@ -132,6 +132,7 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
         "power_supply": session.power_supply,
         "serial_number": session.serial_number,
         "custom_values": merged_custom_values,
+        "step_variables": dict(session.step_variables or {}),
         "status": "in_progress",
         "current_step": 1,
         "total_steps": len(steps),
@@ -327,10 +328,11 @@ async def verify_step(
     product_type_name = (product or {}).get("product_type_name") or "Industrial"
 
     # Run AI analysis in the background
+    step_variables = (session or {}).get("step_variables") or {}
     background_tasks.add_task(
         _run_ai_analysis_background,
         test_id, step_result.step_id, step_result.captured_image_base64,
-        step, step_result.notes, tolerance_config, product_type_name
+        step, step_result.notes, tolerance_config, product_type_name, False, step_variables
     )
     
     updated = await db.test_sessions.find_one({"id": test_id}, {"_id": 0})
@@ -432,11 +434,11 @@ async def _record_ai_failure(test_id: str, step_id: str, step_name: str, attempt
         logger.warning(f"[VERIFY][BG] Failed to record ai_failures entry: {e}")
 
 
-async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial", force_gemini: bool = False):
+async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial", force_gemini: bool = False, step_variables: dict = None):
     """Background task: run Gemini AI analysis with auto-retry on transient failures."""
     import time as _time
     try:
-        await _run_ai_analysis_inner(test_id, step_id, image_base64, step, notes, tolerance_config, product_type_name, force_gemini)
+        await _run_ai_analysis_inner(test_id, step_id, image_base64, step, notes, tolerance_config, product_type_name, force_gemini, step_variables)
     except Exception as _top_exc:
         logger.error("[VERIFY][BG] Unhandled exception for step '%s': %s", step.get("name"), _top_exc, exc_info=True)
         try:
@@ -453,7 +455,7 @@ async def _run_ai_analysis_background(test_id: str, step_id: str, image_base64: 
             pass  # DB write failed too — nothing we can do, step stays stuck
 
 
-async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial", force_gemini: bool = False):
+async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, step: dict, notes: str, tolerance_config: dict = None, product_type_name: str = "Industrial", force_gemini: bool = False, step_variables: dict = None):
     import time as _time
     import random as _random
     max_attempts = 5
@@ -475,7 +477,8 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
         try:
             ocr_outcome, s3_outcome = await asyncio.gather(
                 ocr_validate_rules(ocr_config["rules"], image_base64,
-                    screen_detection=ocr_config.get("screen_detection", True)),
+                    screen_detection=ocr_config.get("screen_detection", True),
+                    step_variables=step_variables or {}),
                 asyncio.to_thread(upload_base64_to_s3, image_base64, s3_key),
                 return_exceptions=True,
             )
@@ -508,8 +511,19 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
             reference_images = [{"image_base64": step["reference_image_base64"], "label": "reference", "is_positive_example": True}]
             logger.info(f"[VERIFY][BG] Using legacy reference_image_base64 for step '{step.get('name')}' (no step_reference_images found)")
 
-        session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "_id": 0})
+        session_ctx = await db.test_sessions.find_one({"id": test_id}, {"power_supply": 1, "serial_number": 1, "custom_values": 1, "step_variables": 1, "_id": 0})
         step_with_context = {**step}
+        sv = step_variables or (session_ctx.get("step_variables") if session_ctx else None) or {}
+        if sv:
+            # Substitute {{var_name}} in description and pass_criteria with tester-provided values
+            def _inject_vars(text):
+                if not text:
+                    return text
+                for k, v in sv.items():
+                    text = text.replace(f"{{{{{k}}}}}", str(v))
+                return text
+            step_with_context["description"]    = _inject_vars(step.get("description", ""))
+            step_with_context["pass_criteria"]  = _inject_vars(step.get("pass_criteria", ""))
         if session_ctx:
             power_supply = session_ctx.get("power_supply")
             step_with_context["_power_supply"] = power_supply

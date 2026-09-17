@@ -1132,7 +1132,7 @@ def _expected_display(rule: dict) -> str:
     return (rule.get("value") or "").strip()
 
 
-async def validate_rules(rules: list, image_base64: str, screen_detection: bool = True) -> dict:
+async def validate_rules(rules: list, image_base64: str, screen_detection: bool = True, step_variables: dict = None) -> dict:
     """
     Runtime: run OCR on image, evaluate all rules.
     Returns:
@@ -1159,8 +1159,26 @@ async def validate_rules(rules: list, image_base64: str, screen_detection: bool 
     lines = ocr.get("lines", [])
     results = []
 
+    sv = step_variables or {}
     for rule in rules:
-        eval_result = _evaluate_rule(rule, combined, lines)
+        # For dynamic rules, substitute the tester-provided value before evaluation
+        if rule.get("type") == "dynamic":
+            var_name = (rule.get("value") or "").strip()
+            runtime_val = sv.get(var_name, "")
+            if not runtime_val:
+                eval_result = {"passed": None, "found": None,
+                               "reason": f"dynamic variable '{var_name}' not provided at test start"}
+                results.append({
+                    "rule_id": rule.get("id"), "label": rule.get("label"),
+                    "type": rule.get("type"), "expected": f"{{{{{var_name}}}}}",
+                    **eval_result,
+                })
+                continue
+            # Evaluate as a similar rule with the runtime value
+            runtime_rule = {**rule, "type": "similar", "value": runtime_val}
+            eval_result = _evaluate_rule(runtime_rule, combined, lines)
+        else:
+            eval_result = _evaluate_rule(rule, combined, lines)
         results.append({
             "rule_id":  rule.get("id"),
             "label":    rule.get("label"),

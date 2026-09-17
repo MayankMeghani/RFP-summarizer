@@ -59,8 +59,10 @@ export default function TesterDashboard() {
     product_id: "",
     power_supply: null,
     serial_number: "",
-    custom_values: {}
+    custom_values: {},
+    step_variables: {},
   });
+  const [dynamicVars, setDynamicVars] = useState([]); // [{var_name, label, step_name}]
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
@@ -134,6 +136,36 @@ export default function TesterDashboard() {
       toast.error(error.response?.data?.detail || "Failed to create test session");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const loadDynamicVars = async (productId) => {
+    try {
+      const res = await axios.get(`${API}/steps?product_id=${productId}`, { headers });
+      const vars = [];
+      const seen = new Set();
+      for (const step of res.data) {
+        // OCR dynamic rules
+        const rules = step.ocr_validation?.rules || [];
+        for (const rule of rules) {
+          if (rule.type === "dynamic" && rule.value && !seen.has(rule.value)) {
+            seen.add(rule.value);
+            vars.push({ var_name: rule.value, label: rule.label || rule.value, step_name: step.name });
+          }
+        }
+        // {{var}} in description or pass_criteria
+        const text = `${step.description || ""} ${step.pass_criteria || ""}`;
+        const matches = [...text.matchAll(/\{\{(\w+)\}\}/g)];
+        for (const m of matches) {
+          if (!seen.has(m[1])) {
+            seen.add(m[1]);
+            vars.push({ var_name: m[1], label: m[1], step_name: step.name });
+          }
+        }
+      }
+      setDynamicVars(vars);
+    } catch {
+      setDynamicVars([]);
     }
   };
 
@@ -393,6 +425,31 @@ export default function TesterDashboard() {
                 </div>
               )}
 
+              {dynamicVars.length > 0 && (
+                <div className="space-y-3 border-t pt-3">
+                  <p className="text-xs font-medium text-amber-600 dark:text-amber-400 uppercase tracking-wide">Step Variables</p>
+                  <p className="text-xs text-muted-foreground">These values are used in specific verification steps.</p>
+                  {dynamicVars.map((v) => (
+                    <div key={v.var_name} className="space-y-1">
+                      <Label htmlFor={`dynvar-${v.var_name}`} className="flex items-center gap-1">
+                        {v.label}
+                        <span className="text-xs text-muted-foreground font-normal">({v.step_name})</span>
+                      </Label>
+                      <Input
+                        id={`dynvar-${v.var_name}`}
+                        placeholder={`Enter ${v.label}`}
+                        className="font-mono"
+                        value={newTest.step_variables[v.var_name] || ""}
+                        onChange={(e) => setNewTest({
+                          ...newTest,
+                          step_variables: { ...newTest.step_variables, [v.var_name]: e.target.value }
+                        })}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {requiresSerialNumber && (
               <div className="space-y-2">
                 <Label htmlFor="serial">Serial Number <span className="text-destructive text-xs">*</span></Label>
@@ -415,7 +472,7 @@ export default function TesterDashboard() {
                   <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>
                   <Button
                     className="w-full sm:w-auto"
-                    onClick={() => setTestStep("details")}
+                    onClick={() => { setTestStep("details"); loadDynamicVars(newTest.product_id); }}
                     disabled={!newTest.product_id}
                     data-testid="continue-to-details-btn"
                   >

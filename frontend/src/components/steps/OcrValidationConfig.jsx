@@ -13,6 +13,7 @@ const RULE_TYPES = [
   { value: "fixed",   label: "Fixed",   desc: "Exact match" },
   { value: "similar", label: "Similar", desc: "Fuzzy match (OCR noise tolerance)" },
   { value: "range",   label: "Range",   desc: "Min–max numeric tolerance" },
+  { value: "dynamic", label: "Dynamic", desc: "Value entered by tester at test start" },
 ];
 
 const EMPTY_FORM = {
@@ -291,7 +292,7 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
           </div>
 
           {/* ── Add / edit rule form ── */}
-          <div className={`border rounded-lg p-3 bg-background space-y-3 transition-opacity ${!detected.length && !editingId ? "opacity-50 pointer-events-none" : ""} ${editingId ? "border-blue-400 ring-1 ring-blue-400" : ""}`}>
+          <div className={`border rounded-lg p-3 bg-background space-y-3 transition-opacity ${!detected.length && !editingId && form.type !== "dynamic" ? "opacity-50 pointer-events-none" : ""} ${editingId ? "border-blue-400 ring-1 ring-blue-400" : ""}`}>
 
             {/* Row 1: field name + type */}
             <div className="flex gap-2">
@@ -323,8 +324,8 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
               </Select>
             </div>
 
-            {/* Row 2: detected chips */}
-            {detected.length > 0 && (
+            {/* Row 2: detected chips — hidden for dynamic (no reference value needed) */}
+            {detected.length > 0 && form.type !== "dynamic" && (
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">
                   Select 1 field, or 2 adjacent fields read together as one value:
@@ -397,12 +398,21 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
               </div>
             ) : (
               <Input
-                placeholder={form.type === "similar" ? "Example value — e.g. AB-AXX-1232" : "Expected value — e.g. 500 NTU"}
+                placeholder={
+                  form.type === "dynamic"  ? "Variable name — e.g. serial_no" :
+                  form.type === "similar"  ? "Example value — e.g. AB-AXX-1232" :
+                                            "Expected value — e.g. 500 NTU"
+                }
                 value={form.value}
                 onChange={(e) => setForm({ ...form, value: e.target.value })}
                 onKeyDown={(e) => e.key === "Enter" && commitRule()}
                 className="h-8 text-xs font-mono"
               />
+            )}
+            {form.type === "dynamic" && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                Tester will be prompted to enter this value before starting the test.
+              </p>
             )}
 
             <div className="flex items-center justify-between gap-2">
@@ -440,10 +450,17 @@ export const OcrValidationConfig = ({ value, onChange, token, referenceImageBase
                       </span>
                     )}
                   </div>
-                  <Badge variant="secondary" className="text-xs shrink-0 capitalize">{rule.type}</Badge>
+                  <Badge
+                    variant="secondary"
+                    className={`text-xs shrink-0 capitalize ${rule.type === "dynamic" ? "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" : ""}`}
+                  >
+                    {rule.type}
+                  </Badge>
                   <span className="text-xs font-mono text-muted-foreground shrink-0">
                     {rule.type === "range"
                       ? `${rule.min} – ${rule.max}${rule.unit ? ` ${rule.unit}` : ""}`
+                      : rule.type === "dynamic"
+                      ? `{{${rule.value}}}`
                       : rule.value}
                   </span>
                   <Button

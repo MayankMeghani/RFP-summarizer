@@ -9,6 +9,7 @@ class TestSessionCreate(BaseModel):
     power_supply: Optional[str] = None
     serial_number: Optional[str] = None
     custom_values: Optional[Dict[str, Any]] = None
+    step_variables: Optional[Dict[str, str]] = None
 
 
 class StepResultCreate(BaseModel):
