@@ -1,0 +1,25 @@
+{
+  "apiVersion": "2024-11-30",
+  "modelId": "prebuilt-read",
+  "stringIndexType": "textElements",
+  "content": "",
+  "pages": [
+    {
+      "pageNumber": 1,
+      "angle": 0,
+      "width": 353,
+      "height": 353,
+      "unit": "pixel",
+      "words": [],
+      "lines": [],
+      "spans": [
+        {
+          "offset": 0,
+          "length": 0
+        }
+      ]
+    }
+  ],
+  "styles": [],
+  "contentFormat": "text"
+}

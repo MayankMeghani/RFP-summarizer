@@ -36,6 +36,7 @@ class VerificationStepCreate(BaseModel):
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
     ocr_validation: Optional[Dict[str, Any]] = None
     step_condition: Optional[Dict[str, Any]] = None  # {"conditions": [{"when_field": "key", "when_values": ["val", ...]}, ...]} — step only included when every condition's field matches one of its values (AND across conditions, OR within values)
+    gauge_config: Optional[Dict[str, Any]] = None  # Only for cv_task == "Analog Gauge Reading"; see gauge_reader.py
 
 
 class VerificationStepResponse(BaseModel):
@@ -60,4 +61,5 @@ class VerificationStepResponse(BaseModel):
     conditional_expected_values: Optional[List[Dict[str, Any]]] = None
     ocr_validation: Optional[Dict[str, Any]] = None
     step_condition: Optional[Dict[str, Any]] = None
+    gauge_config: Optional[Dict[str, Any]] = None
     created_at: str

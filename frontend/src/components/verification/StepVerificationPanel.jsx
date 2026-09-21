@@ -653,6 +653,13 @@ export const StepVerificationPanel = ({
                   <p className="text-xs mt-1 text-blue-600">Manual {h.manual_override.action}: {h.manual_override.comments}</p>
                 )}
                 {h.verified_at && <p className="text-xs text-muted-foreground mt-1">{new Date(h.verified_at).toLocaleString()}</p>}
+                {h.captured_image_base64 && (
+                  <img
+                    src={`data:image/jpeg;base64,${h.captured_image_base64}`}
+                    alt={`Attempt ${h.attempt + 1}`}
+                    className="mt-2 rounded border w-full max-h-40 object-contain bg-black"
+                  />
+                )}
               </div>
             ))}
           </div>

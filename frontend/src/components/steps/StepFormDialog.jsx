@@ -283,6 +283,123 @@ export const StepFormDialog = ({
                   </p>
                 </div>
               )}
+
+              {/* Gauge Config — shown only for Analog Gauge Reading */}
+              {formData.cv_task === "Analog Gauge Reading" && (
+                <div className="mt-3 p-3 bg-orange-500/10 rounded-lg border border-orange-500/20 space-y-3">
+                  <p className="text-xs font-semibold text-orange-700 flex items-center gap-1">
+                    <Brain className="w-3 h-3" /> Gauge Comparison Mode
+                  </p>
+
+                  {/* Mode selector */}
+                  <div className="flex gap-3">
+                    {[
+                      { value: "test_value", label: "Test-specific value", desc: "Tester enters expected reading; tolerance applied automatically" },
+                      { value: "fixed_range", label: "Fixed range", desc: "Admin sets allowed min / max bar" },
+                    ].map(({ value, label, desc }) => (
+                      <label key={value} className="flex items-start gap-2 cursor-pointer flex-1">
+                        <input
+                          type="radio"
+                          name="gauge_mode"
+                          value={value}
+                          checked={(formData.gauge_config?.mode ?? "test_value") === value}
+                          onChange={() =>
+                            setFormData({
+                              ...formData,
+                              gauge_config: {
+                                ...(formData.gauge_config || {}),
+                                mode: value,
+                              },
+                            })
+                          }
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <p className="text-xs font-medium">{label}</p>
+                          <p className="text-xs text-muted-foreground">{desc}</p>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Test-specific value: tolerance */}
+                  {(formData.gauge_config?.mode ?? "test_value") === "test_value" && (
+                    <div className="space-y-1">
+                      <Label className="text-xs">Tolerance (bar)</Label>
+                      <p className="text-xs text-muted-foreground">
+                        Allowed deviation from the tester-entered value. E.g. tester enters 6.9 → range becomes
+                        {" "}{((formData.gauge_config?.tolerance ?? 0.5) * -1 + 6.9).toFixed(1)}–{((formData.gauge_config?.tolerance ?? 0.5) * 1 + 6.9).toFixed(1)} bar.
+                      </p>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        max="5"
+                        value={formData.gauge_config?.tolerance ?? 0.5}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            gauge_config: {
+                              ...(formData.gauge_config || {}),
+                              mode: "test_value",
+                              tolerance: parseFloat(e.target.value) || 0.5,
+                            },
+                          })
+                        }
+                        className="h-8 w-32 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  {/* Fixed range: min + max */}
+                  {formData.gauge_config?.mode === "fixed_range" && (
+                    <div className="flex gap-3 items-end">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Min (bar)</Label>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="10"
+                          value={formData.gauge_config?.min_bar ?? ""}
+                          placeholder="e.g. 6.5"
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              gauge_config: {
+                                ...(formData.gauge_config || {}),
+                                min_bar: parseFloat(e.target.value) || 0,
+                              },
+                            })
+                          }
+                          className="h-8 w-28 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Max (bar)</Label>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="10"
+                          value={formData.gauge_config?.max_bar ?? ""}
+                          placeholder="e.g. 7.5"
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              gauge_config: {
+                                ...(formData.gauge_config || {}),
+                                max_bar: parseFloat(e.target.value) || 7,
+                              },
+                            })
+                          }
+                          className="h-8 w-28 text-sm"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">

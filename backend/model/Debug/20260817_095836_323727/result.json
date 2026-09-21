@@ -1,0 +1,17 @@
+{
+  "note": "single screen detected",
+  "boxes": [
+    [
+      217,
+      751,
+      523,
+      979
+    ]
+  ],
+  "crop_meta": [
+    {
+      "enhanced": "clahe"
+    }
+  ],
+  "lines": []
+}

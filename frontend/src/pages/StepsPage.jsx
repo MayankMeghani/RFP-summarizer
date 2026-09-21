@@ -47,6 +47,7 @@ export default function StepsPage() {
     qc_mappings: [],
     conditional_expected_values: [],
     step_condition: null,
+    gauge_config: null,
   });
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -136,6 +137,7 @@ export default function StepsPage() {
         conditional_expected_values: step.conditional_expected_values || [],
         ocr_validation: step.ocr_validation || null,
         step_condition: normalizeStepCondition(step.step_condition),
+        gauge_config: step.gauge_config || null,
       });
     } else {
       setEditingStep(null);
@@ -154,6 +156,7 @@ export default function StepsPage() {
         qc_mappings: [],
         conditional_expected_values: [],
         step_condition: null,
+        gauge_config: null,
       });
     }
     setShowDialog(true);

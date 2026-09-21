@@ -85,6 +85,13 @@ CV_TASK_TEMPLATES = {
         "use_case": "Confirm device is transmitting data correctly",
         "ai_prompt_template": "This step requires API verification. Check if device {device_id} is sending data to server.",
         "example": "Ping server to verify device data synchronization"
+    },
+    "analog_gauge_reading": {
+        "name": "Analog Gauge Reading",
+        "description": "Uses computer vision (OpenCV) to read the needle position on an analog pressure gauge",
+        "use_case": "Accurately read 0–7 bar AXIS pressure gauges — more reliable than AI for analog dials",
+        "ai_prompt_template": "",
+        "example": "Read pressure gauge — must read between 6.5 and 7.5 bar"
     }
 }
 

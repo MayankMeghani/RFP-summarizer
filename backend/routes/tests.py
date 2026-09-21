@@ -16,6 +16,7 @@ from services.auth import get_current_user, require_admin, log_operation
 from services.ai import analyze_image_with_ai
 from services.storage import upload_to_s3, upload_base64_to_s3, s3_enabled
 from services.ocr_validation import validate_rules as ocr_validate_rules
+from services.gauge_reader import read_pressure as cv_read_pressure
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -293,6 +294,7 @@ async def verify_step(
                 "attempt": sr.get("retry_count", 0),
                 "status": sr["status"],
                 "ai_analysis": sr.get("ai_analysis"),
+                "captured_image_base64": sr.get("captured_image_base64"),
                 "notes": sr.get("notes"),
                 "verified_at": sr.get("verified_at"),
                 "manual_override": sr.get("manual_override"),
@@ -467,8 +469,126 @@ async def _run_ai_analysis_inner(test_id: str, step_id: str, image_base64: str, 
 
     ocr_config = step.get("ocr_validation") or {}
     is_ocr_step = bool(ocr_config.get("enabled") and ocr_config.get("rules")) and not force_gemini
+    is_gauge_step = step.get("cv_task") == "Analog Gauge Reading" and not force_gemini
 
-    if is_ocr_step:
+    if is_gauge_step:
+        import time as _time
+        gauge_start = _time.time()
+        try:
+            s3_outcome = await asyncio.to_thread(upload_base64_to_s3, image_base64, s3_key)
+            if isinstance(s3_outcome, str):
+                s3_url = s3_outcome
+        except Exception:
+            pass
+
+        gauge_result = await asyncio.to_thread(cv_read_pressure, image_base64)
+        ai_elapsed = _time.time() - gauge_start
+        reading = gauge_result.get("reading")
+        cv_confidence = gauge_result.get("confidence", "none")
+
+        # Determine pass/fail bounds from gauge_config on the step
+        gauge_cfg = step.get("gauge_config") or {}
+        mode = gauge_cfg.get("mode", "test_value")   # "test_value" | "fixed_range"
+
+        conf_pct = 90 if cv_confidence == "high" else (75 if cv_confidence == "medium" else 60)
+        detected = {"pressure": reading, "unit": "bar"} if reading is not None else {}
+
+        if reading is None:
+            status = "warning"
+            ai_result = {
+                "status": "warning",
+                "confidence": 30,
+                "source": "cv_gauge_reader",
+                "detected_values": {},
+                "issues": ["Could not detect gauge needle. Ensure the gauge face is clearly visible."],
+                "summary": f"Analog gauge read failed (cv_confidence={cv_confidence}). Manual check required.",
+            }
+
+        elif mode == "fixed_range":
+            # Admin configured a hard min/max
+            try:
+                min_bar = float(gauge_cfg.get("min_bar", 0.0))
+                max_bar = float(gauge_cfg.get("max_bar", 7.0))
+            except (ValueError, TypeError):
+                min_bar, max_bar = 0.0, 7.0
+            if min_bar <= reading <= max_bar:
+                status = "pass"
+                ai_result = {
+                    "status": "pass",
+                    "confidence": conf_pct,
+                    "source": "cv_gauge_reader",
+                    "detected_values": detected,
+                    "issues": [],
+                    "summary": f"Pressure gauge reads {reading} bar — within configured range {min_bar}–{max_bar} bar. PASS.",
+                }
+            else:
+                status = "fail"
+                ai_result = {
+                    "status": "fail",
+                    "confidence": conf_pct,
+                    "source": "cv_gauge_reader",
+                    "detected_values": detected,
+                    "issues": [f"Gauge reads {reading} bar — outside configured range {min_bar}–{max_bar} bar."],
+                    "summary": f"Pressure gauge reads {reading} bar — outside configured range {min_bar}–{max_bar} bar. FAIL.",
+                }
+
+        else:
+            # "test_value" mode: compare against custom_values.pressure ± tolerance
+            session_ctx = await db.test_sessions.find_one({"id": test_id}, {"custom_values": 1, "_id": 0})
+            custom_vals = (session_ctx or {}).get("custom_values") or {}
+            expected_pressure = None
+            try:
+                if "pressure" in custom_vals:
+                    expected_pressure = float(custom_vals["pressure"])
+            except (ValueError, TypeError):
+                pass
+
+            try:
+                tol = float(gauge_cfg.get("tolerance", 0.5))
+            except (ValueError, TypeError):
+                tol = 0.5
+
+            if expected_pressure is not None:
+                diff = abs(reading - expected_pressure)
+                lo = round(expected_pressure - tol, 2)
+                hi = round(expected_pressure + tol, 2)
+                if diff <= tol:
+                    status = "pass"
+                    ai_result = {
+                        "status": "pass",
+                        "confidence": conf_pct,
+                        "source": "cv_gauge_reader",
+                        "detected_values": detected,
+                        "issues": [],
+                        "summary": f"Pressure gauge reads {reading} bar (expected {expected_pressure} bar, range {lo}–{hi} bar). PASS.",
+                    }
+                else:
+                    status = "fail"
+                    ai_result = {
+                        "status": "fail",
+                        "confidence": conf_pct,
+                        "source": "cv_gauge_reader",
+                        "detected_values": detected,
+                        "issues": [f"Gauge reads {reading} bar — outside acceptable range {lo}–{hi} bar (deviation {diff:.2f} bar)."],
+                        "summary": f"Pressure gauge reads {reading} bar — outside acceptable range {lo}–{hi} bar. FAIL.",
+                    }
+            else:
+                # No expected value entered by tester — report reading, flag for manual review
+                status = "warning"
+                ai_result = {
+                    "status": "warning",
+                    "confidence": conf_pct,
+                    "source": "cv_gauge_reader",
+                    "detected_values": detected,
+                    "issues": ["No expected pressure value configured for comparison. Manual verification required."],
+                    "summary": f"Gauge reads {reading} bar. No expected value to compare against.",
+                }
+        logger.info(
+            "[VERIFY][GAUGE] Step '%s' for test %s | cv=%.2fs | reading=%s bar | cv_conf=%s | status=%s",
+            step.get("name"), test_id[:8], ai_elapsed, reading, cv_confidence, status,
+        )
+
+    elif is_ocr_step:
         # OCR-config steps are decided entirely by Azure Document Intelligence OCR + Python verdicts —
         # no Gemini fallback. A step that can't be read confidently ends up
         # "warning" (inconclusive), same as any other unreadable OCR field,
@@ -914,6 +1034,7 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
                 "attempt": s.get("retry_count", 0),
                 "status": s["status"],
                 "ai_analysis": s.get("ai_analysis"),
+                "captured_image_base64": s.get("captured_image_base64"),
                 "notes": s.get("notes"),
                 "verified_at": s.get("verified_at"),
                 "manual_override": s.get("manual_override"),

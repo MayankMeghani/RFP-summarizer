@@ -101,6 +101,18 @@ export default function VerificationFlow() {
     };
   }, []);
 
+  // Clear selected image and stop camera whenever the active step changes
+  useEffect(() => {
+    setSelectedImage(null);
+    setImageQuality(null);
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach(track => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraActive(false);
+  }, [activeStep]);
+
   useEffect(() => {
     const intervals = pollIntervalsRef.current;
     const timeouts  = pollTimeoutsRef.current;

@@ -19,7 +19,8 @@ _TASK_INSTRUCTIONS = {
     "Luminance Analysis": "Analyze light emission, brightness levels, LED/LCD status.",
     "OCR": "Extract and verify all text. Check format, characters, and readability.",
     "Temporal Analysis": "Analyze sequence or state changes. Verify timing and progression.",
-    "API Call": "Verify data matches specifications. Check values against requirements."
+    "API Call": "Verify data matches specifications. Check values against requirements.",
+    "Analog Gauge Reading": "Read the needle position on the analog pressure gauge. Report the exact pressure value in bar as a number in detected_values.pressure."
 }
 
 HELP_ASSISTANT_SYSTEM_PROMPT = """You are the VerifyPro Axis Help Assistant — a friendly, concise in-app support agent for QC engineers and admins using AxisIndia's VerifyPro Axis quality-control platform.
@@ -136,10 +137,10 @@ PASS CRITERIA: {step_info.get('pass_criteria', 'Visual inspection pass')}
     if step_info.get("_power_info"):
         prompt += f"\nPOWER SUPPLY: {step_info['_power_info']}"
 
-    if step_info.get("_custom_values"):
-        prompt += "\n\nTEST-SPECIFIC VALUES (provided by QC engineer for this unit):"
-        for k, v in step_info["_custom_values"].items():
-            prompt += f"\n- {k}: {v}"
+    # if step_info.get("_custom_values"):
+    #     prompt += "\n\nTEST-SPECIFIC VALUES (provided by QC engineer for this unit):"
+    #     for k, v in step_info["_custom_values"].items():
+    #         prompt += f"\n- {k}: {v}"
 
     if step_info.get("_tolerance_config"):
         tc = step_info["_tolerance_config"]

@@ -1,0 +1,145 @@
+{
+  "note": "no screen detected \u2014 used full original image",
+  "boxes": [],
+  "crop_meta": [],
+  "lines": [
+    {
+      "text": "Serial No.",
+      "confidence": 0.5665,
+      "bbox": [
+        [
+          296,
+          357
+        ],
+        [
+          320,
+          430
+        ],
+        [
+          305,
+          437
+        ],
+        [
+          278,
+          363
+        ]
+      ],
+      "screen_index": 0
+    },
+    {
+      "text": "Part No.",
+      "confidence": 0.843,
+      "bbox": [
+        [
+          310,
+          318
+        ],
+        [
+          335,
+          381
+        ],
+        [
+          316,
+          389
+        ],
+        [
+          293,
+          325
+        ]
+      ],
+      "screen_index": 0
+    },
+    {
+      "text": "Smart Controles",
+      "confidence": 0.394,
+      "bbox": [
+        [
+          339,
+          230
+        ],
+        [
+          448,
+          420
+        ],
+        [
+          414,
+          434
+        ],
+        [
+          308,
+          249
+        ]
+      ],
+      "screen_index": 0
+    },
+    {
+      "text": "-",
+      "confidence": 0.388,
+      "bbox": [
+        [
+          333,
+          449
+        ],
+        [
+          359,
+          527
+        ],
+        [
+          342,
+          533
+        ],
+        [
+          317,
+          454
+        ]
+      ],
+      "screen_index": 0
+    },
+    {
+      "text": "---",
+      "confidence": 0.802,
+      "bbox": [
+        [
+          348,
+          413
+        ],
+        [
+          395,
+          531
+        ],
+        [
+          375,
+          539
+        ],
+        [
+          329,
+          420
+        ]
+      ],
+      "screen_index": 0
+    },
+    {
+      "text": "WARNING",
+      "confidence": 0.544,
+      "bbox": [
+        [
+          269,
+          573
+        ],
+        [
+          295,
+          729
+        ],
+        [
+          280,
+          732
+        ],
+        [
+          256,
+          575
+        ]
+      ],
+      "screen_index": 0
+    }
+  ]
+}
