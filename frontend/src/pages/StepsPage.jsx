@@ -42,6 +42,7 @@ export default function StepsPage() {
     expected_values: {},
     pass_criteria: "",
     mandatory: false,
+    is_optional: false,
 
     report_mapping: null,
     qc_mappings: [],
@@ -131,6 +132,7 @@ export default function StepsPage() {
         expected_values: step.expected_values || {},
         pass_criteria: step.pass_criteria || "",
         mandatory: step.mandatory || false,
+        is_optional: step.is_optional || false,
 
         report_mapping: step.report_mapping || null,
         qc_mappings: step.qc_mappings || (step.qc_mapping ? [step.qc_mapping] : []),

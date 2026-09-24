@@ -42,6 +42,9 @@ yarn-error.log*
 .pnpm-debug.log*
 dump.rdb
 
+# OCR / AI model debug output
+backend/model/Debug/
+
 # System files
 .DS_Store
 *.pem

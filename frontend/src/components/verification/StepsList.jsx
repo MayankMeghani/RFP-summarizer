@@ -1,6 +1,11 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { ScrollArea } from "../ui/scroll-area";
-import { CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
+import { CheckCircle2, XCircle, AlertTriangle, Clock, BookOpen } from "lucide-react";
+
+const formatLatency = (ms) => {
+  if (!ms) return null;
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+};
 
 export const StepsList = ({ stepResults, steps, activeStep, onSelectStep }) => {
   return (
@@ -45,6 +50,18 @@ export const StepsList = ({ stepResults, steps, activeStep, onSelectStep }) => {
                     <p className={`text-xs truncate ${isActive ? "text-primary-foreground/70" : "text-muted-foreground"}`}>
                       {step?.cv_task || "Verification"}
                     </p>
+                    {formatLatency(sr.ai_elapsed_ms) && (
+                      <p className={`text-xs flex items-center gap-1 mt-0.5 ${isActive ? "text-primary-foreground/60" : "text-muted-foreground/70"}`}>
+                        <Clock className="w-3 h-3" />
+                        {formatLatency(sr.ai_elapsed_ms)}
+                      </p>
+                    )}
+                    {sr.is_optional && (
+                      <p className={`text-xs flex items-center gap-1 mt-0.5 ${isActive ? "text-primary-foreground/60" : "text-blue-500"}`}>
+                        <BookOpen className="w-3 h-3" />
+                        Optional
+                      </p>
+                    )}
                   </div>
                 </button>
               );

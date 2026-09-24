@@ -190,6 +190,46 @@ async def get_token_usage_stats(days: int = 30, user: dict = Depends(require_sup
         {"_id": 0, "id": 1, "token_usage": 1, "product_name": 1, "serial_number": 1, "tester_name": 1, "started_at": 1}
     ).to_list(5000)
 
+    _latency_match = {
+        "step_results.ai_elapsed_ms": {"$exists": True, "$ne": None},
+        "step_results.ai_analysis.source": {"$not": {"$in": ["ocr_validation", "cv_gauge_reader"]}},
+    }
+
+    # Latency by model
+    latency_by_model = await db.test_sessions.aggregate([
+        {"$match": {"started_at": {"$gte": cutoff}}},
+        {"$unwind": "$step_results"},
+        {"$match": _latency_match},
+        {"$group": {
+            "_id": "$step_results.ai_analysis.ai_model",
+            "avg_ms": {"$avg": "$step_results.ai_elapsed_ms"},
+            "min_ms": {"$min": "$step_results.ai_elapsed_ms"},
+            "max_ms": {"$max": "$step_results.ai_elapsed_ms"},
+            "count": {"$sum": 1},
+        }},
+        {"$sort": {"count": -1}},
+    ]).to_list(20)
+
+    # Slowest individual steps
+    slowest_steps = await db.test_sessions.aggregate([
+        {"$match": {"started_at": {"$gte": cutoff}}},
+        {"$unwind": "$step_results"},
+        {"$match": _latency_match},
+        {"$sort": {"step_results.ai_elapsed_ms": -1}},
+        {"$limit": 15},
+        {"$project": {
+            "_id": 0,
+            "test_id": "$id",
+            "product_name": 1,
+            "serial_number": 1,
+            "step_name": "$step_results.step_name",
+            "status": "$step_results.status",
+            "ai_elapsed_ms": "$step_results.ai_elapsed_ms",
+            "ai_model": "$step_results.ai_analysis.ai_model",
+            "verified_at": "$step_results.verified_at",
+        }},
+    ]).to_list(15)
+
     deleted = await db.token_usage_log.find(
         {"deleted_at": {"$gte": cutoff}},
         {"_id": 0, "token_usage": 1}
@@ -233,6 +273,11 @@ async def get_token_usage_stats(days: int = 30, user: dict = Depends(require_sup
 
     top_tests.sort(key=lambda x: -x["total_tokens"])
 
+    all_avg_ms = None
+    if latency_by_model:
+        total_steps = sum(m["count"] for m in latency_by_model)
+        all_avg_ms = round(sum(m["avg_ms"] * m["count"] for m in latency_by_model) / total_steps) if total_steps else None
+
     return {
         "period_days": days,
         "total": {
@@ -257,6 +302,32 @@ async def get_token_usage_stats(days: int = 30, user: dict = Depends(require_sup
             "count": len(deleted),
         },
         "top_tests": top_tests[:10],
+        "latency": {
+            "avg_ms": all_avg_ms,
+            "by_model": [
+                {
+                    "model": m["_id"] or "unknown",
+                    "avg_ms": round(m["avg_ms"]),
+                    "min_ms": round(m["min_ms"]),
+                    "max_ms": round(m["max_ms"]),
+                    "count": m["count"],
+                }
+                for m in latency_by_model
+            ],
+            "slowest_steps": [
+                {
+                    "test_id": s.get("test_id", ""),
+                    "product_name": s.get("product_name", ""),
+                    "serial_number": s.get("serial_number", ""),
+                    "step_name": s.get("step_name", ""),
+                    "status": s.get("status", ""),
+                    "ai_elapsed_ms": s.get("ai_elapsed_ms"),
+                    "ai_model": s.get("ai_model", ""),
+                    "verified_at": s.get("verified_at", ""),
+                }
+                for s in slowest_steps
+            ],
+        },
     }
 
 
@@ -1330,3 +1401,44 @@ async def seed_phases():
         created_phases.append({"id": phase_doc["id"], "name": phase_doc["name"]})
     
     return {"message": f"Created {len(created_phases)} phases", "phases": created_phases}
+
+
+# ==================== EMAIL REPORT CONFIG ====================
+
+from pydantic import BaseModel, EmailStr
+
+class EmailConfig(BaseModel):
+    recipients: List[EmailStr]
+    enabled: bool = True
+    schedule_day: str = "monday"   # monday–sunday
+    schedule_hour: int = 9
+    schedule_minute: int = 0
+
+@router.get("/noc/email-config")
+async def get_email_config(user: dict = Depends(require_superadmin)):
+    doc = await db.email_config.find_one({}, {"_id": 0})
+    if not doc:
+        return {"recipients": [], "enabled": False, "schedule_day": "monday", "schedule_hour": 9, "schedule_minute": 0}
+    return doc
+
+@router.put("/noc/email-config")
+async def update_email_config(config: EmailConfig, user: dict = Depends(require_superadmin)):
+    data = config.model_dump()
+    await db.email_config.replace_one({}, data, upsert=True)
+    # Reschedule the job with the new settings
+    from services.scheduler import reschedule_weekly_report
+    reschedule_weekly_report(data)
+    return {"message": "Email config updated", **data}
+
+@router.post("/noc/email-config/send-now")
+async def send_report_now(user: dict = Depends(require_superadmin)):
+    """Send the weekly report immediately (for testing)."""
+    from services.email_report import send_weekly_report
+    doc = await db.email_config.find_one({}, {"_id": 0})
+    if not doc or not doc.get("recipients"):
+        raise HTTPException(status_code=400, detail="No recipients configured.")
+    try:
+        await send_weekly_report(doc["recipients"])
+        return {"message": f"Report sent to {len(doc['recipients'])} recipient(s)."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

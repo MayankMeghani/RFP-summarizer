@@ -643,6 +643,11 @@ export const StepVerificationPanel = ({
                 <div className="flex items-center gap-2 mb-1">
                   {getStatusIcon(h.status)}
                   <span className="font-medium text-sm capitalize">Attempt {h.attempt + 1}: {h.status}</span>
+                  {h.ai_elapsed_ms != null && (
+                    <span className="text-xs text-muted-foreground">
+                      {h.ai_elapsed_ms >= 1000 ? `${(h.ai_elapsed_ms / 1000).toFixed(1)}s` : `${h.ai_elapsed_ms}ms`}
+                    </span>
+                  )}
                   {h.ai_analysis?.confidence != null && (
                     <Badge variant="outline" className="ml-auto text-xs">{h.ai_analysis.confidence}%</Badge>
                   )}

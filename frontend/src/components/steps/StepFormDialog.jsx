@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
-import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X, GitBranch } from "lucide-react";
+import { Upload, Loader2, HelpCircle, Brain, ShieldAlert, Plus, X, GitBranch, BookOpen } from "lucide-react";
 import { OcrValidationConfig } from "./OcrValidationConfig";
 
 const normalizeTemplateForSteps = (template) => {
@@ -601,6 +601,19 @@ export const StepFormDialog = ({
               token={token}
               referenceImageBase64={formData.reference_image_base64}
             />
+
+            {/* Optional Step Toggle */}
+            <div className="flex items-center justify-between p-3 border rounded-lg bg-muted/20">
+              <Label className="text-sm font-semibold flex items-center gap-2 cursor-pointer">
+                <BookOpen className="w-4 h-4 text-blue-500" />
+                Optional Step
+                <span className="text-xs font-normal text-muted-foreground">— failure won't fail the overall test</span>
+              </Label>
+              <Switch
+                checked={!!formData.is_optional}
+                onCheckedChange={(checked) => setFormData({ ...formData, is_optional: checked })}
+              />
+            </div>
 
             {/* Conditional Step Inclusion */}
             {productInputFields.length > 0 && (

@@ -9,7 +9,8 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
-  GitBranch
+  GitBranch,
+  BookOpen
 } from "lucide-react";
 
 export const StepCard = ({
@@ -66,6 +67,12 @@ export const StepCard = ({
                     </Badge>
                   ) : null;
                 })()}
+                {step.is_optional && (
+                  <Badge variant="outline" className="gap-1 text-blue-600 border-blue-400 bg-blue-50">
+                    <BookOpen className="w-3 h-3" />
+                    Optional
+                  </Badge>
+                )}
               </CardTitle>
               <CardDescription className="mt-1">{step.cv_task}</CardDescription>
             </div>

@@ -11,8 +11,9 @@ import { OperationLogsTab } from "../components/noc/OperationLogsTab";
 import { ErrorsTab } from "../components/noc/ErrorsTab";
 import { AnalyticsTab } from "../components/noc/AnalyticsTab";
 import { TokenUsageTab } from "../components/noc/TokenUsageTab";
+import { EmailReportTab } from "../components/noc/EmailReportTab";
 import { TestDetailDialog } from "../components/noc/TestDetailDialog";
-import { Activity, RefreshCw, Trash2, ListChecks, Zap } from "lucide-react";
+import { Activity, RefreshCw, Trash2, ListChecks, Zap, Mail } from "lucide-react";
 
 export default function NOCDashboard() {
   const { token } = useAuth();
@@ -184,6 +185,9 @@ export default function NOCDashboard() {
           <TabsTrigger value="logs">Operation Logs</TabsTrigger>
           <TabsTrigger value="errors">Recent Errors</TabsTrigger>
           <TabsTrigger value="analytics">Analytics</TabsTrigger>
+          <TabsTrigger value="email-report" className="flex items-center gap-2">
+            <Mail className="h-3.5 w-3.5" />Email Report
+          </TabsTrigger>
           <TabsTrigger value="token-usage" className="flex items-center gap-2">
             <Zap className="w-4 h-4" />
             Token Usage
@@ -220,6 +224,10 @@ export default function NOCDashboard() {
 
         <TabsContent value="analytics">
           <AnalyticsTab stats={stats} />
+        </TabsContent>
+
+        <TabsContent value="email-report">
+          <EmailReportTab />
         </TabsContent>
 
         <TabsContent value="token-usage">

@@ -111,6 +111,7 @@ async def create_test_session(session: TestSessionCreate, user: dict = Depends(g
             "step_id": step["id"],
             "step_number": step["step_number"],
             "step_name": step["name"],
+            "is_optional": step.get("is_optional", False),
             "status": "pending",
             "captured_image_base64": None,
             "ai_analysis": None,
@@ -255,13 +256,16 @@ def _calculate_session_progress(session: dict, current_step_number: int):
         current += 1
 
     completed = sum(1 for sr in session["step_results"] if sr["status"] in ("pass", "fail", "warning", "skipped"))
-    passed = sum(1 for sr in session["step_results"] if sr["status"] in ("pass", "skipped"))
+
+    # Optional steps: a failure/warning does not count against the test outcome
+    required_results = [sr for sr in session["step_results"] if not sr.get("is_optional", False)]
+    passed_required = sum(1 for sr in required_results if sr["status"] in ("pass", "skipped"))
 
     final_status = session["status"]
     completed_at = session["completed_at"]
 
     if completed == session["total_steps"]:
-        final_status = "passed" if passed == session["total_steps"] else "failed"
+        final_status = "passed" if passed_required == len(required_results) else "failed"
         completed_at = datetime.now(timezone.utc).isoformat()
 
     return current, final_status, completed_at
@@ -296,6 +300,7 @@ async def verify_step(
                 "attempt": sr.get("retry_count", 0),
                 "status": sr["status"],
                 "ai_analysis": sr.get("ai_analysis"),
+                "ai_elapsed_ms": sr.get("ai_elapsed_ms"),
                 "captured_image_url": sr.get("captured_image_url"),
                 "notes": sr.get("notes"),
                 "verified_at": sr.get("verified_at"),
@@ -1048,6 +1053,7 @@ async def re_analyze_step(test_id: str, req: ReAnalyzeRequest, background_tasks:
                 "attempt": s.get("retry_count", 0),
                 "status": s["status"],
                 "ai_analysis": s.get("ai_analysis"),
+                "ai_elapsed_ms": s.get("ai_elapsed_ms"),
                 "captured_image_url": s.get("captured_image_url"),
                 "notes": s.get("notes"),
                 "verified_at": s.get("verified_at"),

@@ -30,6 +30,7 @@ class VerificationStepCreate(BaseModel):
     expected_values: Optional[Dict[str, Any]] = None
     pass_criteria: Optional[str] = None
     mandatory: bool = False  # If True, this step MUST pass for the test to complete
+    is_optional: bool = False  # If True, a failure on this step does not fail the overall test
     report_mapping: Optional[Dict[str, Any]] = None  # legacy — use qc_mappings for new products
     qc_mapping: Optional[StepQCMapping] = None       # legacy single mapping — use qc_mappings
     qc_mappings: Optional[List[StepQCMapping]] = None  # maps this step to multiple QC report rows
@@ -55,6 +56,7 @@ class VerificationStepResponse(BaseModel):
     expected_values: Optional[Dict[str, Any]] = None
     pass_criteria: Optional[str] = None
     mandatory: bool = False
+    is_optional: bool = False
     report_mapping: Optional[Dict[str, Any]] = None  # legacy
     qc_mapping: Optional[Dict[str, Any]] = None       # legacy single mapping
     qc_mappings: Optional[List[Dict[str, Any]]] = None  # maps to multiple QC report rows

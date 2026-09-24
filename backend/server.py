@@ -55,9 +55,13 @@ async def startup():
             logger.info(f"[STARTUP] Gemini pre-warmed with model={GEMINI_MODEL}")
     except Exception as e:
         logger.warning(f"[STARTUP] Gemini pre-warm failed (non-critical): {e}")
+    from services.scheduler import start_scheduler
+    await start_scheduler()
 
 @app.on_event("shutdown")
 async def shutdown():
+    from services.scheduler import stop_scheduler
+    stop_scheduler()
     await close_db()
 
 # Create a router with the /api prefix
