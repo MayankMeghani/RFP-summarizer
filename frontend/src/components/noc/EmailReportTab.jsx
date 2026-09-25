@@ -6,10 +6,16 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Mail, Plus, Trash2, Send, Clock } from "lucide-react";
+import { Mail, Plus, Trash2, Send, Clock, Calendar } from "lucide-react";
 
 const DAYS = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
+
+const todayStr = () => new Date().toISOString().split("T")[0];
+const weekAgoStr = () => {
+  const d = new Date(); d.setDate(d.getDate() - 7);
+  return d.toISOString().split("T")[0];
+};
 
 export const EmailReportTab = () => {
   const { token } = useAuth();
@@ -19,6 +25,8 @@ export const EmailReportTab = () => {
   const [saving, setSaving]     = useState(false);
   const [sending, setSending]   = useState(false);
   const [newEmail, setNewEmail] = useState("");
+  const [dateFrom, setDateFrom] = useState(weekAgoStr());
+  const [dateTo, setDateTo]     = useState(todayStr());
 
   useEffect(() => {
     axios.get(`${API}/noc/email-config`, { headers })
@@ -39,9 +47,14 @@ export const EmailReportTab = () => {
   };
 
   const sendNow = async () => {
+    if (!dateFrom || !dateTo) { toast.error("Select a date range first"); return; }
+    if (dateFrom > dateTo) { toast.error("Start date must be before end date"); return; }
     setSending(true);
     try {
-      const r = await axios.post(`${API}/noc/email-config/send-now`, {}, { headers });
+      const r = await axios.post(`${API}/noc/email-config/send-now`,
+        { date_from: dateFrom, date_to: dateTo },
+        { headers }
+      );
       toast.success(r.data.message);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to send");
@@ -175,14 +188,56 @@ export const EmailReportTab = () => {
         </CardContent>
       </Card>
 
+      {/* Send Report */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Calendar className="h-4 w-4" /> Send Report
+          </CardTitle>
+          <CardDescription>Choose a date range and send the report to all recipients.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-end gap-3 flex-wrap">
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground font-medium">From</p>
+              <Input
+                type="date"
+                value={dateFrom}
+                max={dateTo}
+                onChange={e => setDateFrom(e.target.value)}
+                className="w-[160px]"
+              />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground font-medium">To</p>
+              <Input
+                type="date"
+                value={dateTo}
+                min={dateFrom}
+                max={todayStr()}
+                onChange={e => setDateTo(e.target.value)}
+                className="w-[160px]"
+              />
+            </div>
+            <Button
+              onClick={sendNow}
+              disabled={sending || config.recipients.length === 0}
+              className="flex items-center gap-2"
+            >
+              <Send className="h-4 w-4" />
+              {sending ? "Sending…" : "Send Report"}
+            </Button>
+          </div>
+          {config.recipients.length === 0 && (
+            <p className="text-xs text-muted-foreground">Add recipients above before sending.</p>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Actions */}
       <div className="flex items-center gap-3">
         <Button onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save Changes"}
-        </Button>
-        <Button variant="outline" onClick={sendNow} disabled={sending || config.recipients.length === 0} className="flex items-center gap-2">
-          <Send className="h-4 w-4" />
-          {sending ? "Sending…" : "Send Now"}
         </Button>
       </div>
 

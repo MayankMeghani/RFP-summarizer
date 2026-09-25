@@ -1430,15 +1430,25 @@ async def update_email_config(config: EmailConfig, user: dict = Depends(require_
     reschedule_weekly_report(data)
     return {"message": "Email config updated", **data}
 
+class SendNowRequest(BaseModel):
+    date_from: Optional[str] = None  # ISO date string YYYY-MM-DD
+    date_to:   Optional[str] = None  # ISO date string YYYY-MM-DD
+
 @router.post("/noc/email-config/send-now")
-async def send_report_now(user: dict = Depends(require_superadmin)):
-    """Send the weekly report immediately (for testing)."""
+async def send_report_now(body: SendNowRequest = SendNowRequest(), user: dict = Depends(require_superadmin)):
+    """Send the report immediately for a custom or default (last 7 days) period."""
     from services.email_report import send_weekly_report
+    from datetime import datetime, timezone, timedelta
     doc = await db.email_config.find_one({}, {"_id": 0})
     if not doc or not doc.get("recipients"):
         raise HTTPException(status_code=400, detail="No recipients configured.")
     try:
-        await send_weekly_report(doc["recipients"])
+        start = end = None
+        if body.date_from:
+            start = datetime.fromisoformat(body.date_from).replace(tzinfo=timezone.utc)
+        if body.date_to:
+            end = datetime.fromisoformat(body.date_to).replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
+        await send_weekly_report(doc["recipients"], start=start, end=end)
         return {"message": f"Report sent to {len(doc['recipients'])} recipient(s)."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
