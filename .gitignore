@@ -157,3 +157,12 @@ credentials.json
 .credentials
 .claude/
 test.py
+
+# >>> skyai managed — do not edit this block >>>
+# Copied from the central standards by `skyai install`; rebuilt from skyai.lock
+/.claude/skills/
+/.claude/agents/
+/.claude/skyai/
+/.claude/.skyai-installed
+/.claude/settings.local.json
+# <<< skyai managed <<<
