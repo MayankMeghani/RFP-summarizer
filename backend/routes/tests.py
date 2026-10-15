@@ -296,18 +296,23 @@ async def verify_step(
     retry_count = 0
     for i, sr in enumerate(session["step_results"]):
         if sr["step_id"] == step_result.step_id:
-            # Always carry forward the existing history so a retry mid-analysis never wipes it
-            existing_history = [{k: v for k, v in h.items() if k != "captured_image_base64"}
-                                for h in sr.get("retry_history", [])]
+            # Always carry forward the existing history so a retry mid-analysis never wipes it.
+            # Only strip base64 from entries that already have a URL (S3 backed); keep it otherwise.
+            existing_history = [
+                {k: v for k, v in h.items() if not (k == "captured_image_base64" and h.get("captured_image_url"))}
+                for h in sr.get("retry_history", [])
+            ]
             retry_count = sr.get("retry_count", 0)
             if sr["status"] not in ("pending", "analyzing"):
-                # Completed attempt — push it into history before starting the new one
+                # Completed attempt — push it into history before starting the new one.
+                # Include base64 as fallback when no S3 URL exists so images stay visible in history.
                 prev_attempt = {
                     "attempt": retry_count,
                     "status": sr["status"],
                     "ai_analysis": sr.get("ai_analysis"),
                     "ai_elapsed_ms": sr.get("ai_elapsed_ms"),
                     "captured_image_url": sr.get("captured_image_url"),
+                    "captured_image_base64": None if sr.get("captured_image_url") else sr.get("captured_image_base64"),
                     "notes": sr.get("notes"),
                     "verified_at": sr.get("verified_at"),
                     "manual_override": sr.get("manual_override"),
