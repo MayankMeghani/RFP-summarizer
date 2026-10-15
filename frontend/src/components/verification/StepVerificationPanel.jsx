@@ -30,6 +30,7 @@ import {
   Gauge,
   ScanText,
   ChevronDown,
+  Maximize2,
 } from "lucide-react";
 
 const STEP_STATUS_BORDER = {
@@ -157,6 +158,7 @@ export const StepVerificationPanel = ({
   const [showSkipDialog, setShowSkipDialog] = useState(false);
   const [skipReason, setSkipReason] = useState("");
   const [showRetryHistory, setShowRetryHistory] = useState(false);
+  const [fullscreenImage, setFullscreenImage] = useState(null); // { src, title }
 
   const handleOverrideSubmit = () => {
     if (!overrideComments.trim()) return;
@@ -397,13 +399,21 @@ export const StepVerificationPanel = ({
             {/* Reference Image */}
             <div className="space-y-2">
               <label className="text-sm font-medium">Reference Image</label>
-              <div className="aspect-video bg-muted rounded-lg border-2 border-dashed flex items-center justify-center overflow-hidden">
+              <div className="aspect-video bg-muted rounded-lg border-2 border-dashed flex items-center justify-center overflow-hidden relative">
                 {(currentStep?.reference_image_url || currentStep?.reference_image_base64) ? (
-                  <img
-                    src={currentStep.reference_image_url || `data:image/jpeg;base64,${currentStep.reference_image_base64}`}
-                    alt="Reference"
-                    className="w-full h-full object-contain rounded-lg"
-                  />
+                  <>
+                    <img
+                      src={currentStep.reference_image_url || `data:image/jpeg;base64,${currentStep.reference_image_base64}`}
+                      alt="Reference"
+                      className="w-full h-full object-contain rounded-lg"
+                    />
+                    <button
+                      onClick={() => setFullscreenImage({ src: currentStep.reference_image_url || `data:image/jpeg;base64,${currentStep.reference_image_base64}`, title: "Reference Image" })}
+                      className="absolute top-2 right-2 p-1.5 rounded-md bg-black/50 text-white hover:bg-black/70 transition-colors"
+                    >
+                      <Maximize2 className="w-4 h-4" />
+                    </button>
+                  </>
                 ) : (
                   <div className="text-center text-muted-foreground">
                     <ImageIcon className="w-8 h-8 mx-auto mb-2 opacity-50" />
@@ -442,13 +452,27 @@ export const StepVerificationPanel = ({
                         {imageQuality.quality === "good" ? "Good quality" : imageQuality.quality === "fair" ? "Fair quality" : "Poor quality"}
                       </Badge>
                     )}
+                    <button
+                      onClick={() => setFullscreenImage({ src: `data:image/jpeg;base64,${selectedImage}`, title: "Captured Image" })}
+                      className="absolute top-2 right-2 p-1.5 rounded-md bg-black/50 text-white hover:bg-black/70 transition-colors"
+                    >
+                      <Maximize2 className="w-4 h-4" />
+                    </button>
                   </>
                 ) : (currentStepResult?.captured_image_url || currentStepResult?.captured_image_base64) ? (
-                  <img
-                    src={currentStepResult.captured_image_url || `data:image/jpeg;base64,${currentStepResult.captured_image_base64}`}
-                    alt="Previous capture"
-                    className="w-full h-full object-contain rounded-lg opacity-50"
-                  />
+                  <>
+                    <img
+                      src={currentStepResult.captured_image_url || `data:image/jpeg;base64,${currentStepResult.captured_image_base64}`}
+                      alt="Previous capture"
+                      className="w-full h-full object-contain rounded-lg opacity-50"
+                    />
+                    <button
+                      onClick={() => setFullscreenImage({ src: currentStepResult.captured_image_url || `data:image/jpeg;base64,${currentStepResult.captured_image_base64}`, title: "Captured Image" })}
+                      className="absolute top-2 right-2 p-1.5 rounded-md bg-black/50 text-white hover:bg-black/70 transition-colors"
+                    >
+                      <Maximize2 className="w-4 h-4" />
+                    </button>
+                  </>
                 ) : (
                   <div className="text-center text-muted-foreground">
                     <Camera className="w-8 h-8 mx-auto mb-2 opacity-50" />
@@ -659,17 +683,60 @@ export const StepVerificationPanel = ({
                 )}
                 {h.verified_at && <p className="text-xs text-muted-foreground mt-1">{new Date(h.verified_at).toLocaleString()}</p>}
                 {(h.captured_image_url || h.captured_image_base64) && (
-                  <img
-                    src={h.captured_image_url || `data:image/jpeg;base64,${h.captured_image_base64}`}
-                    alt={`Attempt ${h.attempt + 1}`}
-                    className="mt-2 rounded border w-full max-h-40 object-contain bg-black"
-                  />
+                  <div className="relative mt-2 group">
+                    <img
+                      src={h.captured_image_url || `data:image/jpeg;base64,${h.captured_image_base64}`}
+                      alt={`Attempt ${h.attempt + 1}`}
+                      className="rounded border w-full max-h-40 object-contain bg-black"
+                    />
+                    <button
+                      onClick={() => setFullscreenImage({ src: h.captured_image_url || `data:image/jpeg;base64,${h.captured_image_base64}`, title: `Attempt ${h.attempt + 1}` })}
+                      className="absolute top-1 right-1 p-1 rounded bg-black/50 text-white hover:bg-black/70 transition-colors"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Fullscreen Image Viewer */}
+      {fullscreenImage && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col bg-black/90"
+          onClick={() => setFullscreenImage(null)}
+        >
+          {/* Header */}
+          <div
+            className="flex items-center justify-between px-4 py-3 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-white text-sm font-medium">{fullscreenImage.title}</span>
+            <button
+              onClick={() => setFullscreenImage(null)}
+              className="text-white/80 hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors"
+            >
+              <XCircle className="w-6 h-6" />
+            </button>
+          </div>
+          {/* Image */}
+          <div
+            className="flex-1 flex items-center justify-center p-4 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={fullscreenImage.src}
+              alt={fullscreenImage.title}
+              className="max-w-full max-h-full object-contain rounded-lg"
+            />
+          </div>
+          {/* Mobile tap-to-close hint */}
+          <p className="text-center text-white/40 text-xs pb-4 shrink-0">Tap outside image to close</p>
+        </div>
+      )}
     </>
   );
 };
