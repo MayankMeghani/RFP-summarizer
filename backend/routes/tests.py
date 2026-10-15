@@ -292,29 +292,32 @@ async def verify_step(
         raise HTTPException(status_code=404, detail="Step not found")
     
     # Save previous attempt to retry_history if this is a re-verification
-    retry_history = []
+    retry_history = None  # None means "don't overwrite" — set only when we have a completed attempt
     retry_count = 0
     for i, sr in enumerate(session["step_results"]):
-        if sr["step_id"] == step_result.step_id and sr["status"] not in ("pending", "analyzing"):
-            prev_attempt = {
-                "attempt": sr.get("retry_count", 0),
-                "status": sr["status"],
-                "ai_analysis": sr.get("ai_analysis"),
-                "ai_elapsed_ms": sr.get("ai_elapsed_ms"),
-                "captured_image_url": sr.get("captured_image_url"),
-                "notes": sr.get("notes"),
-                "verified_at": sr.get("verified_at"),
-                "manual_override": sr.get("manual_override"),
-                "token_usage": sr.get("token_usage"),
-            }
-            # Strip any legacy base64 from existing history entries before appending
-            history = [{k: v for k, v in h.items() if k != "captured_image_base64"}
-                       for h in sr.get("retry_history", [])]
-            history.append(prev_attempt)
-            session["step_results"][i]["retry_history"] = history
-            session["step_results"][i]["retry_count"] = sr.get("retry_count", 0) + 1
-            retry_history = history
-            retry_count = sr.get("retry_count", 0) + 1
+        if sr["step_id"] == step_result.step_id:
+            # Always carry forward the existing history so a retry mid-analysis never wipes it
+            existing_history = [{k: v for k, v in h.items() if k != "captured_image_base64"}
+                                for h in sr.get("retry_history", [])]
+            retry_count = sr.get("retry_count", 0)
+            if sr["status"] not in ("pending", "analyzing"):
+                # Completed attempt — push it into history before starting the new one
+                prev_attempt = {
+                    "attempt": retry_count,
+                    "status": sr["status"],
+                    "ai_analysis": sr.get("ai_analysis"),
+                    "ai_elapsed_ms": sr.get("ai_elapsed_ms"),
+                    "captured_image_url": sr.get("captured_image_url"),
+                    "notes": sr.get("notes"),
+                    "verified_at": sr.get("verified_at"),
+                    "manual_override": sr.get("manual_override"),
+                    "token_usage": sr.get("token_usage"),
+                }
+                existing_history.append(prev_attempt)
+                retry_count += 1
+            retry_history = existing_history
+            session["step_results"][i]["retry_history"] = retry_history
+            session["step_results"][i]["retry_count"] = retry_count
             break
 
     _update_step_result(session, step_result.step_id, "analyzing", step_result.captured_image_base64, {"status": "analyzing", "message": "AI analysis in progress..."}, step_result.notes)
@@ -326,19 +329,23 @@ async def verify_step(
     current_step, _, _ = _calculate_session_progress(session, step["step_number"])
 
     # Use positional update to avoid sending entire step_results array (can exceed 16MB with images).
+    step_update = {
+        "step_results.$.status": "analyzing",
+        "step_results.$.captured_image_base64": step_result.captured_image_base64,
+        "step_results.$.ai_analysis": {"status": "analyzing", "message": "AI analysis in progress..."},
+        "step_results.$.notes": step_result.notes,
+        "step_results.$.verified_at": datetime.now(timezone.utc).isoformat(),
+        "step_results.$.manual_override": None,
+        "step_results.$.retry_count": retry_count,
+        "current_step": current_step,
+    }
+    # Only write retry_history when we have built it — avoids wiping history when the previous
+    # attempt was still analyzing (retry_history stays None in that case)
+    if retry_history is not None:
+        step_update["step_results.$.retry_history"] = retry_history
     await db.test_sessions.update_one(
         {"id": test_id, "step_results.step_id": step_result.step_id},
-        {"$set": {
-            "step_results.$.status": "analyzing",
-            "step_results.$.captured_image_base64": step_result.captured_image_base64,
-            "step_results.$.ai_analysis": {"status": "analyzing", "message": "AI analysis in progress..."},
-            "step_results.$.notes": step_result.notes,
-            "step_results.$.verified_at": datetime.now(timezone.utc).isoformat(),
-            "step_results.$.manual_override": None,
-            "step_results.$.retry_history": retry_history,
-            "step_results.$.retry_count": retry_count,
-            "current_step": current_step,
-        }}
+        {"$set": step_update}
     )
     
     # Fetch product tolerance config and product type name for AI context
