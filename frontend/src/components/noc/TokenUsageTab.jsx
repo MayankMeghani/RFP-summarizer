@@ -24,7 +24,7 @@ export const TokenUsageTab = ({ data, days, setDays }) => {
     );
   }
 
-  const { total, avg_per_test, by_product, deleted_tests, top_tests, latency } = data;
+  const { total, avg_per_test, by_product, deleted_tests, top_tests, latency, tokens_by_model } = data;
 
   return (
     <div className="space-y-4" data-testid="token-usage-tab">
@@ -238,6 +238,42 @@ export const TokenUsageTab = ({ data, days, setDays }) => {
             </Card>
           )}
         </div>
+      )}
+
+      {/* Tokens by model */}
+      {tokens_by_model?.length > 0 && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Zap className="h-4 w-4 text-yellow-500" />
+              Token Usage by Model
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-muted-foreground border-b">
+                  <th className="text-left pb-2 font-medium">Model</th>
+                  <th className="text-center pb-2 font-medium">Steps</th>
+                  <th className="text-center pb-2 font-medium">Prompt</th>
+                  <th className="text-center pb-2 font-medium">Output</th>
+                  <th className="text-right pb-2 font-medium">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {tokens_by_model.map((m) => (
+                  <tr key={m.model} className="hover:bg-muted/40">
+                    <td className="py-2 pr-4 font-mono text-xs font-medium">{m.model}</td>
+                    <td className="py-2 text-center text-muted-foreground">{m.step_count}</td>
+                    <td className="py-2 text-center text-blue-600 font-mono">{fmt(m.prompt_tokens)}</td>
+                    <td className="py-2 text-center text-emerald-600 font-mono">{fmt(m.output_tokens)}</td>
+                    <td className="py-2 text-right font-semibold font-mono">{fmt(m.total_tokens)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
       )}
 
       {/* Deleted tests warning */}

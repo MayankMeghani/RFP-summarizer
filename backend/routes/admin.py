@@ -210,6 +210,21 @@ async def get_token_usage_stats(days: int = 30, user: dict = Depends(require_sup
         {"$sort": {"count": -1}},
     ]).to_list(20)
 
+    # Tokens by model
+    tokens_by_model = await db.test_sessions.aggregate([
+        {"$match": {"started_at": {"$gte": cutoff}}},
+        {"$unwind": "$step_results"},
+        {"$match": {"step_results.token_usage": {"$exists": True, "$ne": None}}},
+        {"$group": {
+            "_id": "$step_results.ai_analysis.ai_model",
+            "prompt_tokens": {"$sum": "$step_results.token_usage.prompt_tokens"},
+            "output_tokens": {"$sum": "$step_results.token_usage.output_tokens"},
+            "total_tokens": {"$sum": "$step_results.token_usage.total_tokens"},
+            "step_count": {"$sum": 1},
+        }},
+        {"$sort": {"total_tokens": -1}},
+    ]).to_list(20)
+
     # Slowest individual steps
     slowest_steps = await db.test_sessions.aggregate([
         {"$match": {"started_at": {"$gte": cutoff}}},
@@ -302,6 +317,16 @@ async def get_token_usage_stats(days: int = 30, user: dict = Depends(require_sup
             "count": len(deleted),
         },
         "top_tests": top_tests[:10],
+        "tokens_by_model": [
+            {
+                "model": m["_id"] or "unknown",
+                "prompt_tokens": m["prompt_tokens"],
+                "output_tokens": m["output_tokens"],
+                "total_tokens": m["total_tokens"],
+                "step_count": m["step_count"],
+            }
+            for m in tokens_by_model
+        ],
         "latency": {
             "avg_ms": all_avg_ms,
             "by_model": [
