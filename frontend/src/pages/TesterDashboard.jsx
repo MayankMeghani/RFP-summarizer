@@ -263,8 +263,8 @@ export default function TesterDashboard() {
               Start New Test
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[500px] max-h-[90dvh] overflow-y-auto">
-            <DialogHeader>
+          <DialogContent className="sm:max-w-[500px] max-h-[85dvh] flex flex-col overflow-hidden dialog-mobile-safe">
+            <DialogHeader className="shrink-0">
               <DialogTitle>Start New Verification Test</DialogTitle>
               <DialogDescription>
                 {testStep === "product"
@@ -274,7 +274,7 @@ export default function TesterDashboard() {
             </DialogHeader>
 
             {testStep === "product" ? (
-              <div className="space-y-4 py-4 min-w-0 w-full">
+              <div className="space-y-4 py-4 min-w-0 w-full overflow-visible">
                 <div className="space-y-2">
                   <Label htmlFor="product">Product</Label>
                   <Popover open={productPickerOpen} onOpenChange={setProductPickerOpen}>
@@ -307,7 +307,7 @@ export default function TesterDashboard() {
                     <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
                       <Command filter={(value, search) => value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0}>
                         <CommandInput placeholder="Search products…" />
-                        <CommandList>
+                        <CommandList className="max-h-[min(220px,30dvh)]">
                           <CommandEmpty>No product found.</CommandEmpty>
                           <CommandGroup>
                             {products.map((product) => {
@@ -338,7 +338,7 @@ export default function TesterDashboard() {
                 </div>
               </div>
             ) : (
-            <div className="space-y-4 py-4 min-w-0 w-full">
+            <div className="space-y-4 py-4 min-w-0 w-full overflow-y-auto scrollbar-hide">
               <button
                 type="button"
                 onClick={() => setTestStep("product")}
@@ -466,7 +466,7 @@ export default function TesterDashboard() {
             </div>
             )}
 
-            <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <DialogFooter className="flex-col-reverse sm:flex-row gap-2 shrink-0">
               {testStep === "product" ? (
                 <>
                   <Button variant="outline" className="w-full sm:w-auto" onClick={() => setShowNewTest(false)}>Cancel</Button>

@@ -326,7 +326,8 @@ async def get_analytics(user: dict = Depends(get_current_user)):
     total = len(all_tests)
     passed = sum(1 for t in all_tests if t["status"] == "passed")
     failed = sum(1 for t in all_tests if t["status"] == "failed")
-    pass_rate = (passed / total * 100) if total > 0 else 0
+    completed = passed + failed
+    pass_rate = (passed / completed * 100) if completed > 0 else 0
     
     return AnalyticsResponse(
         total_tests=total,

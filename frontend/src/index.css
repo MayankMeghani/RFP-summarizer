@@ -176,3 +176,19 @@
 .phase-3 {
   @apply border-emerald-500/30 bg-emerald-500/5;
 }
+
+/* Hide scrollbar visually while keeping scroll functionality */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* On mobile, shrink the viewport height when the soft keyboard is open */
+@supports (height: 100dvh) {
+  .dialog-mobile-safe {
+    max-height: 85dvh;
+  }
+}

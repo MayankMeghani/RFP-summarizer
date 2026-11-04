@@ -62,29 +62,54 @@ export default function TestReportsPage() {
   const [deleteConfirm, setDeleteConfirm] = useState(null); // test object to confirm delete
   const [deletingId, setDeletingId] = useState(null);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: "asc" });
+  const [stats, setStats] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 50;
 
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
-  const fetchTests = useCallback(async () => {
+  const buildFilterParams = useCallback(() => {
+    const params = new URLSearchParams();
+    if (dateFilter && dateFilter !== "all") {
+      params.append("date_filter", dateFilter);
+    } else if (dateFrom || dateTo) {
+      if (dateFrom) params.append("date_from", format(dateFrom, "yyyy-MM-dd'T'00:00:00"));
+      if (dateTo) params.append("date_to", format(dateTo, "yyyy-MM-dd'T'23:59:59"));
+    }
+    if (statusFilter !== "all") params.append("status", statusFilter);
+    return params;
+  }, [dateFilter, dateFrom, dateTo, statusFilter]);
+
+  const fetchPage = useCallback(async (page) => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      
-      if (dateFilter && dateFilter !== "all") {
-        params.append("date_filter", dateFilter);
-      } else if (dateFrom || dateTo) {
-        if (dateFrom) params.append("date_from", format(dateFrom, "yyyy-MM-dd'T'00:00:00"));
-        if (dateTo) params.append("date_to", format(dateTo, "yyyy-MM-dd'T'23:59:59"));
-      }
-      
-      const response = await axios.get(`${API}/tests?${params}`, { headers });
-      setTests(response.data);
+      const params = buildFilterParams();
+      params.append("page", page);
+      params.append("limit", PAGE_SIZE);
+
+      const [testsRes, statsRes] = await Promise.all([
+        axios.get(`${API}/tests?${params}`, { headers }),
+        axios.get(`${API}/tests/stats?${buildFilterParams()}`, { headers }),
+      ]);
+      setTests(testsRes.data);
+      setStats(statsRes.data);
     } catch (error) {
       toast.error("Failed to load test reports");
     } finally {
       setLoading(false);
     }
-  }, [headers, dateFilter, dateFrom, dateTo]);
+  }, [headers, buildFilterParams]);
+
+  // Re-fetch page 1 whenever filters (date, status) change
+  const fetchTests = useCallback(async () => {
+    setCurrentPage(1);
+    await fetchPage(1);
+  }, [fetchPage]);
+
+  // Status filter change — re-fetch immediately
+  const handleStatusFilterChange = useCallback((value) => {
+    setStatusFilter(value);
+  }, []);
 
   useEffect(() => {
     fetchTests();
@@ -153,15 +178,17 @@ export default function TestReportsPage() {
     }
   };
 
-  const filteredTests = tests.filter(test => {
-    const matchesSearch =
-      test.serial_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      test.product_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      test.tester_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      modelNumberByProductId[test.product_id]?.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === "all" || test.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  // Client-side search within the loaded page
+  const filteredTests = useMemo(() => {
+    const q = searchTerm.toLowerCase();
+    if (!q) return tests;
+    return tests.filter(test =>
+      test.serial_number?.toLowerCase().includes(q) ||
+      test.product_name?.toLowerCase().includes(q) ||
+      test.tester_name?.toLowerCase().includes(q) ||
+      modelNumberByProductId[test.product_id]?.toLowerCase().includes(q)
+    );
+  }, [tests, searchTerm, modelNumberByProductId]);
 
   const handleSort = (key) => {
     setSortConfig(prev => ({
@@ -180,6 +207,20 @@ export default function TestReportsPage() {
     );
     return sortConfig.direction === "asc" ? sorted : sorted.reverse();
   }, [filteredTests, sortConfig, modelNumberByProductId]);
+
+  // Server-side total for pagination: use stats count matching the active status filter
+  const serverTotal = stats
+    ? (statusFilter === "passed" ? stats.passed
+      : statusFilter === "failed" ? stats.failed
+      : statusFilter === "in_progress" ? stats.in_progress
+      : stats.total)
+    : 0;
+  const totalPages = Math.max(1, Math.ceil(serverTotal / PAGE_SIZE));
+
+  const handlePageChange = (page) => {
+    setCurrentPage(page);
+    fetchPage(page);
+  };
 
   const renderSortIcon = (key) => {
     if (sortConfig.key !== key) return <ArrowUpDown className="w-3.5 h-3.5 opacity-50" />;
@@ -201,11 +242,10 @@ export default function TestReportsPage() {
     }
   };
 
-  // Calculate stats
-  const totalTests = filteredTests.length;
-  const passedTests = filteredTests.filter(t => t.status === "passed").length;
-  const failedTests = filteredTests.filter(t => t.status === "failed").length;
-  const inProgressTests = filteredTests.filter(t => t.status === "in_progress").length;
+  const totalTests = stats?.total ?? 0;
+  const passedTests = stats?.passed ?? 0;
+  const failedTests = stats?.failed ?? 0;
+  const inProgressTests = stats?.in_progress ?? 0;
 
   if (loading) {
     return (
@@ -371,11 +411,13 @@ export default function TestReportsPage() {
         <CardHeader>
           <CardTitle>Test Reports</CardTitle>
           <CardDescription>
-            {filteredTests.length} report{filteredTests.length !== 1 ? 's' : ''} found
+            {serverTotal} report{serverTotal !== 1 ? "s" : ""} found
+            {totalPages > 1 && ` · page ${currentPage} of ${totalPages}`}
+            {searchTerm && filteredTests.length !== tests.length && ` · ${filteredTests.length} matching search on this page`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {filteredTests.length === 0 ? (
+          {tests.length === 0 ? (
             <div className="text-center py-12">
               <FileText className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
               <p className="text-muted-foreground">No test reports found</p>
@@ -533,6 +575,54 @@ export default function TestReportsPage() {
                   ))}
                 </TableBody>
               </Table>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between px-2 py-3 border-t">
+                  <span className="text-sm text-muted-foreground">
+                    Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, serverTotal)} of {serverTotal}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handlePageChange(currentPage - 1)}
+                      disabled={currentPage === 1 || loading}
+                    >
+                      Previous
+                    </Button>
+                    {Array.from({ length: totalPages }, (_, i) => i + 1)
+                      .filter(p => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
+                      .reduce((acc, p, idx, arr) => {
+                        if (idx > 0 && p - arr[idx - 1] > 1) acc.push("…");
+                        acc.push(p);
+                        return acc;
+                      }, [])
+                      .map((p, idx) =>
+                        p === "…" ? (
+                          <span key={`ellipsis-${idx}`} className="px-2 text-muted-foreground text-sm">…</span>
+                        ) : (
+                          <Button
+                            key={p}
+                            variant={currentPage === p ? "default" : "outline"}
+                            size="sm"
+                            className="w-8"
+                            onClick={() => handlePageChange(p)}
+                            disabled={loading}
+                          >
+                            {p}
+                          </Button>
+                        )
+                      )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handlePageChange(currentPage + 1)}
+                      disabled={currentPage === totalPages || loading}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </CardContent>

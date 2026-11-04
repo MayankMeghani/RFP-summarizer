@@ -187,11 +187,56 @@ async def get_test_sessions(
     # Role-based access: quality_engineer/tester see only their tests, admin/superadmin see all
     if user["role"] not in ["admin", "superadmin"]:
         query["tester_id"] = user["id"]
-    
-    skip = (max(1, page) - 1) * min(limit, 200)
+
+    effective_limit = min(limit, 200)
+    skip = (max(1, page) - 1) * effective_limit
     projection = {"_id": 0, "step_results.captured_image_base64": 0, "step_results.ai_analysis": 0, "step_results.retry_history": 0}
-    sessions = await db.test_sessions.find(query, projection).sort("started_at", -1).skip(skip).to_list(min(limit, 200))
+    sessions = await db.test_sessions.find(query, projection).sort("started_at", -1).skip(skip).to_list(effective_limit)
     return sessions
+
+@router.get("/tests/stats")
+async def get_test_stats(
+    date_filter: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    user: dict = Depends(get_current_user)
+):
+    """Return test counts by status for the given filters. Used by the reports page stats cards."""
+    query = {}
+    if date_filter:
+        now = datetime.now(timezone.utc)
+        if date_filter == "today":
+            start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            query["started_at"] = {"$gte": start_of_day.isoformat()}
+        elif date_filter == "last_week":
+            query["started_at"] = {"$gte": (now - timedelta(days=7)).isoformat()}
+        elif date_filter == "this_month":
+            query["started_at"] = {"$gte": now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()}
+    elif date_from or date_to:
+        date_query = {}
+        if date_from:
+            date_query["$gte"] = date_from
+        if date_to:
+            date_query["$lte"] = date_to
+        if date_query:
+            query["started_at"] = date_query
+
+    if user["role"] not in ["admin", "superadmin"]:
+        query["tester_id"] = user["id"]
+
+    result = await db.test_sessions.aggregate([
+        {"$match": query},
+        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
+    ]).to_list(10)
+    counts = {r["_id"]: r["count"] for r in result}
+    total = sum(counts.values())
+    return {
+        "total": total,
+        "passed": counts.get("passed", 0),
+        "failed": counts.get("failed", 0),
+        "in_progress": counts.get("in_progress", 0),
+    }
+
 
 @router.get("/tests/{test_id}", response_model=dict)
 async def get_test_session(test_id: str, user: dict = Depends(get_current_user)):
