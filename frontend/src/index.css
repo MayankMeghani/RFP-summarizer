@@ -177,6 +177,13 @@
   @apply border-emerald-500/30 bg-emerald-500/5;
 }
 
+/* Radix renders Popover/Tooltip portals at the body level.
+   When a Dialog is open, Radix sets pointer-events:none on <body> to trap focus,
+   which blocks all interaction inside those portals. Restore it here. */
+[data-radix-popper-content-wrapper] {
+  pointer-events: auto !important;
+}
+
 /* Hide scrollbar visually while keeping scroll functionality */
 .scrollbar-hide {
   -ms-overflow-style: none;
