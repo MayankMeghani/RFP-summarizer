@@ -9,8 +9,6 @@ import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../components/ui/command";
 import {
   Play,
   CheckCircle2,
@@ -18,7 +16,6 @@ import {
   Clock,
   FileText,
   ArrowRight,
-  ChevronsUpDown,
   Plus,
   Droplets,
   Zap,
@@ -28,7 +25,8 @@ import {
   Thermometer,
   Wind,
   Layers,
-  Search
+  Search,
+  CheckCheck,
 } from "lucide-react";
 
 const PRODUCT_TYPE_ICONS = {
@@ -52,7 +50,7 @@ export default function TesterDashboard() {
   const [showNewTest, setShowNewTest] = useState(false);
   const [creating, setCreating] = useState(false);
   const [testStep, setTestStep] = useState("product"); // "product" | "details"
-  const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [productSearch, setProductSearch] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
   const [newTest, setNewTest] = useState({
@@ -274,67 +272,54 @@ export default function TesterDashboard() {
             </DialogHeader>
 
             {testStep === "product" ? (
-              <div className="space-y-4 py-4 min-w-0 w-full overflow-visible">
-                <div className="space-y-2">
-                  <Label htmlFor="product">Product</Label>
-                  <Popover open={productPickerOpen} onOpenChange={setProductPickerOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        id="product"
-                        variant="outline"
-                        role="combobox"
-                        aria-expanded={productPickerOpen}
-                        className="w-full justify-between font-normal"
-                        data-testid="select-product"
-                      >
-                        {selectedProduct ? (
-                          <span className="flex items-center gap-2 min-w-0">
-                            {(() => {
-                              const Icon = getProductIcon(selectedProduct.product_type_icon);
-                              return <Icon className="w-4 h-4 text-blue-500 shrink-0" />;
-                            })()}
-                            <span className="truncate">{selectedProduct.name}</span>
-                            {selectedProduct.model_name && (
-                              <span className="text-xs text-muted-foreground font-mono shrink-0">({selectedProduct.model_name})</span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">Select product</span>
-                        )}
-                        <ChevronsUpDown className="w-4 h-4 shrink-0 opacity-50" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-                      <Command filter={(value, search) => value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0}>
-                        <CommandInput placeholder="Search products…" />
-                        <CommandList className="max-h-[min(220px,30dvh)]">
-                          <CommandEmpty>No product found.</CommandEmpty>
-                          <CommandGroup>
-                            {products.map((product) => {
-                              const Icon = getProductIcon(product.product_type_icon);
-                              return (
-                                <CommandItem
-                                  key={product.id}
-                                  value={`${product.name} ${product.model_name || ""}`}
-                                  onSelect={() => {
-                                    setNewTest({ ...newTest, product_id: product.id, custom_values: {}, power_supply: null });
-                                    setProductPickerOpen(false);
-                                  }}
-                                  data-testid={`product-option-${product.id}`}
-                                >
-                                  <Icon className="w-4 h-4 text-blue-500 shrink-0" />
-                                  <span className="truncate">{product.name}</span>
-                                  {product.model_name && (
-                                    <span className="text-xs text-muted-foreground font-mono shrink-0">({product.model_name})</span>
-                                  )}
-                                </CommandItem>
-                              );
-                            })}
-                          </CommandGroup>
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
+              <div className="flex flex-col gap-3 py-4 min-w-0 w-full min-h-0 flex-1 overflow-hidden">
+                <div className="space-y-2 shrink-0">
+                  <Label htmlFor="product-search">Product</Label>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                    <Input
+                      id="product-search"
+                      placeholder="Search products…"
+                      value={productSearch}
+                      onChange={e => setProductSearch(e.target.value)}
+                      className="pl-9"
+                      autoComplete="off"
+                    />
+                  </div>
+                </div>
+                <div className="overflow-y-auto flex-1 rounded-md border bg-popover">
+                  {products.filter(p => {
+                    const q = productSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (p.name + " " + (p.model_name || "")).toLowerCase().includes(q);
+                  }).length === 0 ? (
+                    <p className="py-6 text-center text-sm text-muted-foreground">No product found.</p>
+                  ) : (
+                    products.filter(p => {
+                      const q = productSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (p.name + " " + (p.model_name || "")).toLowerCase().includes(q);
+                    }).map(product => {
+                      const Icon = getProductIcon(product.product_type_icon);
+                      const isSelected = newTest.product_id === product.id;
+                      return (
+                        <button
+                          key={product.id}
+                          type="button"
+                          className={`w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer ${isSelected ? "bg-primary/10 text-primary font-medium" : ""}`}
+                          onClick={() => setNewTest({ ...newTest, product_id: product.id, custom_values: {}, power_supply: null })}
+                          data-testid={`product-option-${product.id}`}
+                        >
+                          <Icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-primary" : "text-blue-500"}`} />
+                          <span className="truncate flex-1">{product.name}</span>
+                          {product.model_name && (
+                            <span className="text-xs text-muted-foreground font-mono shrink-0">({product.model_name})</span>
+                          )}
+                          {isSelected && <CheckCheck className="w-4 h-4 shrink-0 text-primary" />}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             ) : (
